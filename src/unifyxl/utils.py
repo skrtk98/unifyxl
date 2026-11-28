@@ -1,4 +1,10 @@
-"""Coordinate helpers.  Rows and columns are 1-based everywhere."""
+"""Convert Excel coordinates and describe inclusive rectangular ranges.
+
+Rows and columns are 1-based. Row validation uses the xlsx limit of 1,048,576;
+``column_index`` validates columns up to 16,384 (XFD). ``column_letter`` and
+``coordinate`` do not enforce an upper column bound. The xls backend enforces
+its smaller limits separately when writing.
+"""
 
 from __future__ import annotations
 
@@ -16,21 +22,45 @@ __all__ = [
     "parse_coordinate",
 ]
 
-#: Excel (xlsx) sheet limits.
+#: Maximum 1-based row index in an xlsx worksheet (1,048,576).
 MAX_ROW = 1_048_576
+#: Maximum 1-based column index in an xlsx worksheet (16,384, or XFD).
 MAX_COLUMN = 16_384
 
 _COORD_RE = re.compile(r"^\$?([A-Za-z]{1,3})\$?([1-9][0-9]*)$")
 
 
 def check_row(row: object) -> int:
+    """Validate a 1-based row index against the xlsx row limit.
+
+    Args:
+        row: Integer row index; booleans are not accepted.
+
+    Returns:
+        The unchanged row index.
+
+    Raises:
+        ValueError: The value is not an integer in ``1..MAX_ROW``.
+    """
     if not isinstance(row, int) or isinstance(row, bool) or not 1 <= row <= MAX_ROW:
         raise ValueError(f"row must be an int in 1..{MAX_ROW}, not {row!r}")
     return row
 
 
 def column_letter(index: int) -> str:
-    """1 -> "A", 28 -> "AB"."""
+    """Convert a positive, 1-based column index to uppercase letters.
+
+    Unlike ``column_index``, this helper accepts indexes beyond the xlsx limit.
+
+    Args:
+        index: Positive integer column index; booleans are not accepted.
+
+    Returns:
+        Excel column letters, such as ``"A"`` for 1 or ``"AB"`` for 28.
+
+    Raises:
+        ValueError: ``index`` is not a positive integer.
+    """
     if not isinstance(index, int) or isinstance(index, bool) or index < 1:
         raise ValueError(f"column index must be a positive int, not {index!r}")
     letters = []
@@ -41,7 +71,18 @@ def column_letter(index: int) -> str:
 
 
 def column_index(col: str | int) -> int:
-    """"A" -> 1, "ab" -> 28.  Ints are validated and passed through."""
+    """Convert column letters or an index to a 1-based column index.
+
+    Args:
+        col: Case-insensitive ASCII column letters from A through XFD, or an
+            integer from 1 through ``MAX_COLUMN``. Booleans are not accepted.
+
+    Returns:
+        The validated integer column index.
+
+    Raises:
+        ValueError: The column notation is invalid or outside the xlsx limits.
+    """
     if isinstance(col, int) and not isinstance(col, bool):
         n = col
     elif isinstance(col, str) and col.isascii() and col.isalpha() and len(col) <= 3:
@@ -56,7 +97,18 @@ def column_index(col: str | int) -> int:
 
 
 def parse_coordinate(coord: str) -> tuple[int, int]:
-    """"B3" -> (row=3, col=2)."""
+    """Parse an A1 reference into 1-based row and column indexes.
+
+    Args:
+        coord: A single cell reference, such as ``"B3"`` or ``"$b$3"``.
+            Surrounding whitespace is ignored; sheet names are not accepted.
+
+    Returns:
+        A ``(row, column)`` tuple, such as ``(3, 2)`` for ``"B3"``.
+
+    Raises:
+        ValueError: The reference is invalid or outside the xlsx sheet limits.
+    """
     m = _COORD_RE.match(coord.strip()) if isinstance(coord, str) else None
     if not m:
         raise ValueError(f"invalid cell coordinate: {coord!r}")
@@ -64,13 +116,41 @@ def parse_coordinate(coord: str) -> tuple[int, int]:
 
 
 def coordinate(row: int, col: int) -> str:
-    """(3, 2) -> "B3"."""
+    """Build an A1 reference from 1-based row and column indexes.
+
+    Args:
+        row: Integer row index from 1 through ``MAX_ROW``.
+        col: Positive integer column index. There is no upper column bound in
+            this helper. Booleans are not accepted for either index.
+
+    Returns:
+        An uppercase reference without dollar signs, such as ``"B3"``.
+
+    Raises:
+        ValueError: The row is invalid or the column is not a positive integer.
+    """
     return f"{column_letter(col)}{check_row(row)}"
 
 
 @dataclass(frozen=True, slots=True, order=True)
 class CellRange:
-    """A rectangular, inclusive range of cells (e.g. a merged area)."""
+    """An immutable, inclusive rectangle of cells using 1-based indexes.
+
+    All four fields are required. Use ``dataclasses.replace(range_, **changes)``
+    to create a modified copy; the new bounds are validated. Instances support
+    ordering by their fields and membership tests with A1 references or
+    ``(row, column)`` tuples.
+
+    Attributes:
+        min_row (int): First row, in ``1..MAX_ROW``; no default.
+        min_col (int): First column, in ``1..MAX_COLUMN``; no default.
+        max_row (int): Last row, in ``min_row..MAX_ROW``; no default.
+        max_col (int): Last column, in ``min_col..MAX_COLUMN``; no default.
+
+    Raises:
+        ValueError: A bound is outside the xlsx limits, or the minimum exceeds
+            the maximum on either axis. Boolean bounds are not accepted.
+    """
 
     min_row: int
     min_col: int
@@ -87,7 +167,19 @@ class CellRange:
 
     @classmethod
     def parse(cls, ref: str | CellRange) -> CellRange:
-        """Parse "A1:C3" (or a single "B2")."""
+        """Parse a single cell or inclusive range, normalizing endpoint order.
+
+        Args:
+            ref: A reference such as ``"B2"`` or ``"C3:A1"``, or a ``CellRange``.
+                Cell coordinates follow :func:`parse_coordinate`.
+
+        Returns:
+            A range with sorted bounds. An existing ``CellRange`` is returned
+            unchanged; a single cell becomes a one-cell range.
+
+        Raises:
+            ValueError: The reference syntax or a coordinate is invalid.
+        """
         if isinstance(ref, CellRange):
             return ref
         parts = ref.split(":")
@@ -102,21 +194,44 @@ class CellRange:
 
     @property
     def coord(self) -> str:
+        """str: Read-only A1 range reference, including both endpoints.
+
+        A one-cell range is written as, for example, ``"B2:B2"``.
+        """
         return f"{coordinate(self.min_row, self.min_col)}:{coordinate(self.max_row, self.max_col)}"
 
     def __str__(self) -> str:
+        """Return the A1 range reference.
+
+        Returns:
+            The same string as :attr:`coord`.
+        """
         return self.coord
 
     @property
     def start(self) -> tuple[int, int]:
+        """tuple[int, int]: Read-only top-left ``(row, column)`` indexes."""
         return self.min_row, self.min_col
 
     @property
     def size(self) -> tuple[int, int]:
-        """(rows, columns)."""
+        """tuple[int, int]: Read-only size as ``(rows, columns)``."""
         return self.max_row - self.min_row + 1, self.max_col - self.min_col + 1
 
     def __contains__(self, item: object) -> bool:
+        """Test whether a cell belongs to this inclusive range.
+
+        Args:
+            item: An A1 reference or a ``(row, column)`` tuple of 1-based indexes.
+
+        Returns:
+            Whether the cell lies within the bounds. Other object shapes return
+            ``False``.
+
+        Raises:
+            ValueError: A string is not a valid cell reference.
+            TypeError: Tuple entries cannot be compared with integer bounds.
+        """
         if isinstance(item, str):
             item = parse_coordinate(item)
         if isinstance(item, tuple) and len(item) == 2:
@@ -125,12 +240,25 @@ class CellRange:
         return False
 
     def intersects(self, other: CellRange) -> bool:
+        """Test whether two ranges share at least one cell.
+
+        Args:
+            other: The range to compare with this range.
+
+        Returns:
+            Whether the rectangles overlap, including their boundary cells.
+        """
         return not (
             other.max_row < self.min_row or other.min_row > self.max_row
             or other.max_col < self.min_col or other.min_col > self.max_col
         )
 
     def cells(self) -> Iterator[tuple[int, int]]:
+        """Iterate over every coordinate in row-major order.
+
+        Yields:
+            A ``(row, column)`` tuple of 1-based indexes for each included cell.
+        """
         for r in range(self.min_row, self.max_row + 1):
             for c in range(self.min_col, self.max_col + 1):
                 yield r, c

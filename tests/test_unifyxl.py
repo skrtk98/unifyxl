@@ -1186,3 +1186,23 @@ def test_negative_indexed_color_is_automatic(idx):
     wb = unifyxl.new_workbook()
     wb.openpyxl_workbook.active["A1"].font = OFont(color=OColor(indexed=idx))
     assert wb.active["A1"].font.color is None
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("key", [(1,), (1, 1, 99)])
+def test_coordinate_tuple_must_have_two_entries(fmt, key):
+    ws = unifyxl.new_workbook(fmt).active
+    ws["A1"] = "original"
+    with pytest.raises(TypeError):
+        ws[key]
+    with pytest.raises(TypeError):
+        ws[key] = "x"
+    assert ws["A1"].value == "original"
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_auto_sheet_name_skips_names_differing_only_in_case(fmt):
+    wb = unifyxl.new_workbook(fmt)
+    wb.create_sheet("sheet3")
+    ws = wb.create_sheet()
+    assert ws.title == "Sheet4"

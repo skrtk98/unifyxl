@@ -1,0 +1,64 @@
+name: Release
+
+# Publishing a GitHub release (tag "v<version>", e.g. v0.1.0) builds the
+# package and uploads it to PyPI through PyPI's trusted publishing (OIDC);
+# no API token is stored in the repository.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Check that the tag matches the package version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          version=$(uv version --short)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::release tag $TAG does not match pyproject version v$version"
+            exit 1
+          fi
+          # PyPI decides pre-release status from the version string alone, so a
+          # GitHub pre-release must carry a PEP 440 pre-release version.
+          is_pre=$(uv run --no-project --with packaging python -c \
+            "import sys; from packaging.version import Version; print(str(Version(sys.argv[1]).is_prerelease).lower())" "$version")
+          if [ "$PRERELEASE" != "$is_pre" ]; then
+            echo "::error::GitHub pre-release flag ($PRERELEASE) does not match version $version (pre-release: $is_pre)"
+            exit 1
+          fi
+      - name: Test
+        run: uv run pytest -q
+      - name: Build
+        run: uv build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/unifyxl
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # Lets a re-run of this job finish an upload that was interrupted
+          # half way (the files come from the same build artifact).
+          skip-existing: true

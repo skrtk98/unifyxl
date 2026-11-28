@@ -232,13 +232,29 @@ def _restore_merged_styles(owb: Any, data: bytes) -> None:
 
 
 class XlsxWorksheet(Worksheet):
+    """A 1-based worksheet wrapper backed by an openpyxl worksheet.
+
+    Use the inherited :class:`Worksheet` API for shared operations, or
+    :attr:`openpyxl_worksheet` for features outside the common model. Changing
+    one style part preserves unrelated openpyxl formatting. Cell handles use
+    xlsx bounds of 1,048,576 rows and 16,384 columns.
+
+    Args:
+        workbook: Owning ``XlsxWorkbook``.
+        ows: Existing openpyxl worksheet to wrap; it is retained, not copied.
+    """
     def __init__(self, workbook: XlsxWorkbook, ows) -> None:
         super().__init__(workbook)
         self._ws = ows
 
     @property
     def openpyxl_worksheet(self):
-        """The wrapped ``openpyxl`` worksheet (escape hatch)."""
+        """openpyxl.worksheet.worksheet.Worksheet: Wrapped worksheet; read-only.
+
+        The property cannot be reassigned, but the returned object is mutable.
+        Direct changes affect the same worksheet used by unifyxl and provide access
+        to features outside the common API, bypassing unifyxl validation.
+        """
         return self._ws
 
     def _get_title(self) -> str:
@@ -427,6 +443,22 @@ class XlsxWorksheet(Worksheet):
 
 
 class XlsxWorkbook(Workbook):
+    """A workbook backed by openpyxl, including xlsm files with VBA.
+
+    Use :func:`unifyxl.new_workbook` or :func:`unifyxl.load_workbook` for normal
+    construction. Untouched features survive a load/save round trip to the
+    extent supported by openpyxl. Conversion uses only the shared model.
+    The common cell API uses 1-based coordinates; sheet positions are 0-based.
+
+    Args:
+        owb: Existing openpyxl workbook to wrap; it is retained, not copied.
+        path: Original source path, or ``None`` for a workbook without a path.
+            Defaults to ``None``; saving does not update it.
+
+    Attributes:
+        format (str): The backend identifier ``"xlsx"``, also for xlsm input.
+        path (str | None): Original source path, if provided.
+    """
     format = "xlsx"
 
     def __init__(self, owb: openpyxl.Workbook, path: str | None = None) -> None:
@@ -465,7 +497,12 @@ class XlsxWorkbook(Workbook):
 
     @property
     def openpyxl_workbook(self) -> openpyxl.Workbook:
-        """The wrapped ``openpyxl`` workbook (escape hatch)."""
+        """openpyxl.Workbook: Wrapped workbook; read-only property.
+
+        The property cannot be reassigned, but the returned workbook is mutable.
+        Direct changes affect the same workbook used by unifyxl and expose
+        openpyxl features outside the common API, bypassing unifyxl validation.
+        """
         return self._wb
 
     def _wrap(self, ows) -> XlsxWorksheet:

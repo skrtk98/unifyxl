@@ -77,6 +77,17 @@ def _check_bounds(row: int, col: int) -> None:
 
 
 class XlsWorksheet(Worksheet):
+    """An in-memory xls worksheet with 1-based cell coordinates.
+
+    Writes, merges, dimensions, and freeze panes enforce xls bounds of 65,536
+    rows and 256 columns. Reads within the broader xlsx bounds may return empty
+    values beyond those limits. Formatting uses the shared immutable model.
+
+    Args:
+        workbook: Owning ``XlsWorkbook``.
+        title: Worksheet name. Normal public creation through
+            ``Workbook.create_sheet`` validates the title before construction.
+    """
     def __init__(self, workbook: XlsWorkbook, title: str) -> None:
         super().__init__(workbook)
         self._title = title
@@ -249,6 +260,28 @@ class XlsWorksheet(Worksheet):
 
 
 class XlsWorkbook(Workbook):
+    """An xls workbook read by xlrd and written from memory by xlwt.
+
+    Loading retains cached formula results, not formula expressions. Saving
+    rebuilds the file from the common model, losing unsupported features such
+    as charts, images, comments, and data validation. Newly assigned formulas
+    are parsed by xlwt when saved; their results are not calculated.
+
+    Xls supports 65,536 rows, 256 columns, 4,000 distinct output cell formats,
+    and 56 palette colors. Palette overflow warns and uses nearest colors.
+    Themes can be retained in memory for conversion, but xls stores only RGB
+    palette values. Sheet positions are 0-based and cell coordinates 1-based.
+
+    Args:
+        default_style: Style used for cells without explicit formatting.
+            ``None`` defaults to an otherwise unformatted style with Arial
+            10-point text.
+
+    Attributes:
+        format (str): The backend identifier ``"xls"``.
+        path (str | None): Source path when loaded from a path, otherwise
+            ``None``. Saving does not update it.
+    """
     format = "xls"
 
     def __init__(self, default_style: CellStyle | None = None) -> None:

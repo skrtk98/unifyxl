@@ -1,19 +1,49 @@
-"""Exceptions raised by unifyxl."""
+"""Define errors for unsupported containers, merged writes, and format limits.
+
+``ValueError``, ``TypeError``, ``KeyError``, and backend-specific errors may
+also propagate from the public API when appropriate. ``FormatLimitError``
+and ``UnsupportedFormatError`` are also subclasses of ``ValueError``.
+"""
 
 __all__ = ["FormatLimitError", "MergedCellError", "UnifyXLError", "UnsupportedFormatError"]
 
 
 class UnifyXLError(Exception):
-    """Base class for unifyxl errors."""
+    """Base exception for errors defined by unifyxl.
+
+    Catch this class to handle ``MergedCellError``, ``FormatLimitError``, and
+    ``UnsupportedFormatError`` together. Ordinary validation and backend errors
+    are not wrapped in this class.
+    """
 
 
 class MergedCellError(UnifyXLError):
-    """Raised when writing a value into a non-anchor cell of a merged range."""
+    """A value was assigned to a non-anchor cell of a merged range.
+
+    Only the top-left cell may hold a value. Assigning ``None`` to any other
+    cell of the range raises this error too; use ``unmerge_cells`` before
+    writing separate values.
+    """
 
 
 class FormatLimitError(UnifyXLError, ValueError):
-    """Raised when data exceeds a limit of the file format (e.g. xls 65536 rows)."""
+    """Data exceeds a supported Excel format limit.
+
+    Both formats reject assigned strings longer than 32,767 characters.
+    Xls also rejects writes beyond 65,536 rows or 256 columns, and saving more
+    than 4,000 distinct output cell formats. The style count is evaluated after
+    palette mapping and other xls output normalization. Xls palette overflow
+    uses nearest-color approximation with a warning rather than this error.
+
+    This exception also inherits from ``ValueError``.
+    """
 
 
 class UnsupportedFormatError(UnifyXLError, ValueError):
-    """Raised when a file is neither xlsx nor xls."""
+    """The input signature is neither an xlsx ZIP nor an xls OLE2 container.
+
+    Raised during format detection, regardless of the filename extension.
+    A recognized signature does not guarantee a valid workbook; parsing failures
+    are reported by the underlying backend. This exception also inherits from
+    ``ValueError``.
+    """

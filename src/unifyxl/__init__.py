@@ -1,19 +1,23 @@
-"""unifyxl - one API for xlsx (openpyxl) and xls (xlrd + xlwt).
+"""Read, write, and convert Excel workbooks through one API.
 
-Example::
+The xlsx backend wraps openpyxl and also accepts xlsm files. The xls backend
+uses xlrd for reading and xlwt for writing. Both expose cell values, immutable
+styles, merged ranges, dimensions, and freeze panes through the same interface.
+Rows and columns use 1-based indexes; worksheet positions use 0-based indexes.
 
-    import unifyxl
-    from unifyxl import Font, Border
+Example:
+    Create a workbook, format a cell, and save it in either format::
 
-    wb = unifyxl.load_workbook("report.xls")   # or .xlsx
-    ws = wb.active
-    cell = ws["B2"]
-    print(cell.value, cell.bg_color, cell.font.bold, ws.merged_ranges)
+        import unifyxl
 
-    cell.bg_color = "FFFF00"
-    cell.font = cell.font.replace(bold=True, color="FF0000")
-    ws.merge_cells("A1:C1")
-    wb.save("report.xlsx")                       # converts to xlsx
+        wb = unifyxl.new_workbook()
+        ws = wb.active
+        ws["A1"] = "Report"
+        ws["A1"].font = ws["A1"].font.replace(bold=True)
+        ws["A1"].bg_color = "FFFF00"
+        ws.merge_cells("A1:C1")
+        wb.save("report.xlsx")
+        wb.save("report.xls")
 """
 
 from __future__ import annotations
@@ -56,7 +60,23 @@ _ZIP_MAGIC = b"PK\x03\x04"
 
 
 def detect_format(source: str | os.PathLike | IO[bytes]) -> str:
-    """Return "xlsx" or "xls" judging by the file contents (not the name)."""
+    """Detect an Excel container format from its contents.
+
+    ZIP and OLE2 signatures identify xlsx and xls containers, respectively; this
+    does not validate the workbook inside the container. A stream's position is
+    restored after reading the signature.
+
+    Args:
+        source: A filesystem path or a seekable binary stream. Streams are
+            inspected at their current position and remain open.
+
+    Returns:
+        The string ``"xlsx"`` or ``"xls"``. An xlsm container returns ``"xlsx"``.
+
+    Raises:
+        UnsupportedFormatError: The signature matches neither supported format.
+        OSError: The path cannot be opened or the source cannot be read or sought.
+    """
     if isinstance(source, (str, os.PathLike)):
         with open(source, "rb") as f:
             head = f.read(8)
@@ -76,11 +96,33 @@ def load_workbook(
     *,
     data_only: bool = False,
 ) -> Workbook:
-    """Open an xlsx/xlsm or xls file.  The format is detected from the contents.
+    """Load an xlsx, xlsm, or xls workbook detected by its contents.
 
-    ``data_only`` (xlsx only) returns cached formula results instead of
-    formulas.  xls files always yield cached results because xlrd cannot read
-    formulas.
+    No formula calculation is performed. The xlsx backend preserves features
+    supported by openpyxl, including embedded VBA when present. The xls backend
+    loads the common model into memory; features outside that model are lost
+    when saving, including charts, images, comments, and data validation.
+
+    Args:
+        source: A filesystem path or seekable binary stream containing the
+            workbook at its current position. A supplied stream remains open,
+            but loading consumes its contents.
+        data_only: For xlsx, return cached formula results instead of formula
+            strings. Defaults to ``False``. Ignored for xls, which always reads
+            cached results because xlrd cannot read formulas.
+
+    Returns:
+        A format-specific implementation of :class:`Workbook`.
+
+    Raises:
+        UnsupportedFormatError: The source has neither a ZIP nor OLE2 signature.
+        OSError: The source cannot be opened or read.
+
+    Example:
+        Read the active sheet's values::
+
+            wb = load_workbook("report.xlsx", data_only=True)
+            rows = wb.active.values()
     """
     fmt = detect_format(source)
     if fmt == "xlsx":
@@ -93,7 +135,20 @@ def load_workbook(
 
 
 def new_workbook(format: str = "xlsx", *, _empty: bool = False) -> Workbook:
-    """Create an empty workbook ("xlsx" or "xls") with one sheet named "Sheet"."""
+    """Create a workbook with one worksheet named ``"Sheet"`` by default.
+
+    Args:
+        format: Output model, either ``"xlsx"`` (the default) or ``"xls"``.
+        _empty: Internal conversion option. If ``True``, create no worksheets;
+            at least one worksheet must be added before saving. Defaults to
+            ``False``.
+
+    Returns:
+        A new format-specific :class:`Workbook` with no associated source path.
+
+    Raises:
+        ValueError: ``format`` is neither ``"xlsx"`` nor ``"xls"``.
+    """
     if format == "xlsx":
         from ._xlsx import XlsxWorkbook
 

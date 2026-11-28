@@ -12,10 +12,10 @@ pandas と違い、値だけでなく次の情報も読み書きできます。
 ## インストール
 
 ```sh
-uv add git+https://github.com/skrtk98/unifyxl   # PyPI には未公開。依存: openpyxl, xlrd, xlwt
+uv add unifyxl        # または pip install unifyxl
 ```
 
-Python 3.14 以上が必要です。
+Python 3.14 以上が必要です。依存パッケージは openpyxl、xlrd、xlwt です。開発中の最新版を使う場合は `uv add git+https://github.com/skrtk98/unifyxl` でインストールします。
 
 ## 使い方
 
@@ -111,6 +111,10 @@ wb.save("output.xlsx")                        # 拡張子が違えば変換し�
 - 日付や時刻を代入すると、表示形式が日付形式でない場合は `yyyy-mm-dd h:mm:ss` などを自動で設定します（openpyxl と同じ挙動）。読み込むと日付は `datetime`、1 未満の値は `time`、`[h]:mm:ss` のような経過時間の形式は `timedelta` で返ります。時刻の精度は両形式ともミリ秒です（openpyxl と同じく、保存して読み直すとマイクロ秒はミリ秒に丸まります）。
 - `"=..."` で始まる文字列を代入すると数式、`"#DIV/0!"` などのエラー値の文字列を代入するとエラー値になります（openpyxl と同じ挙動）。ファイルから読んだ「= で始まる普通の文字列」は、保存や変換をしても文字列のまま扱います。
 - 行や列の挿入・削除、斜めの罫線、セルの保護、ハイパーリンクには対応していません。
+
+## ライセンス
+
+MIT ライセンスです。詳しくは [LICENSE](https://github.com/skrtk98/unifyxl/blob/main/LICENSE) を参照してください。
 
 ## 開発
 

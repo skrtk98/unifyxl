@@ -1,6 +1,6 @@
 # unifyxl
 
-English | [日本語](README.ja.md)
+English | [日本語](https://github.com/skrtk98/unifyxl/blob/main/README.ja.md)
 
 A wrapper library that handles xlsx (openpyxl) and xls (xlrd + xlwt) through the same API.
 Unlike pandas, it reads and writes more than just values:
@@ -12,10 +12,10 @@ Unlike pandas, it reads and writes more than just values:
 ## Installation
 
 ```sh
-uv add git+https://github.com/skrtk98/unifyxl   # not on PyPI; depends on openpyxl, xlrd, xlwt
+uv add unifyxl        # or: pip install unifyxl
 ```
 
-Requires Python 3.14 or later.
+Requires Python 3.14 or later. Dependencies: openpyxl, xlrd, xlwt. To install the latest development version, use `uv add git+https://github.com/skrtk98/unifyxl`.
 
 ## Usage
 
@@ -111,6 +111,10 @@ Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbo
 - Assigning a date or time sets a number format such as `yyyy-mm-dd h:mm:ss` automatically if the current number format is not a date format (same as openpyxl). On load, dates are returned as `datetime`, values below 1 as `time`, and elapsed-time formats such as `[h]:mm:ss` as `timedelta`. Time precision is milliseconds in both formats (like openpyxl, microseconds are rounded to milliseconds when the file is saved and read back).
 - Assigning a string starting with `"="` creates a formula, and assigning an error value string such as `"#DIV/0!"` creates an error value (same as openpyxl). A plain string starting with "=" read from a file stays a string when saved or converted.
 - Inserting or deleting rows and columns, diagonal borders, cell protection and hyperlinks are not supported.
+
+## License
+
+MIT License. See [LICENSE](https://github.com/skrtk98/unifyxl/blob/main/LICENSE).
 
 ## Development
 

@@ -1,20 +1,28 @@
 unifyxl
 =======
 
-unifyxl handles xlsx (via `openpyxl <https://openpyxl.readthedocs.io/>`_) and
-xls (via `xlrd <https://xlrd.readthedocs.io/>`_ and
-`xlwt <https://xlwt.readthedocs.io/>`_) through the same API.  Unlike pandas,
-it reads and writes more than just values:
+Read and write Excel files without losing the formatting of merged cells, in
+both xlsx and xls.
+
+When `openpyxl <https://openpyxl.readthedocs.io/>`_ loads an xlsx file, every
+cell of a merged range except the top-left one loses its background color, and
+only the outer edge of its borders survives.  unifyxl re-reads each merged
+cell's style from the sheet XML and restores it.
+
+The same API also handles legacy xls (via `xlrd <https://xlrd.readthedocs.io/>`_
+and `xlwt <https://xlwt.readthedocs.io/>`_), and converts between the two
+formats with formatting intact.  Unlike pandas, it reads and writes more than
+values:
 
 - Formatting: fonts, background colors (fills), borders, alignment, number formats
-- Merged cells
+- Merged cells, including the formatting of every cell in the range
 - Column widths, row heights, freeze panes
 - Theme colors (kept as theme references in xlsx)
 
 Installation
 ------------
 
-Install it from PyPI (Python 3.14 or later):
+Install it from PyPI (Python 3.10 or later):
 
 .. code-block:: sh
 

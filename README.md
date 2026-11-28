@@ -2,12 +2,29 @@
 
 English | [日本語](https://github.com/skrtk98/unifyxl/blob/main/README.ja.md)
 
-A wrapper library that handles xlsx (openpyxl) and xls (xlrd + xlwt) through the same API.
-Unlike pandas, it reads and writes more than just values:
+Read and write Excel files without losing the formatting of merged cells, in both xlsx and xls.
+
+When openpyxl loads an xlsx file, every cell of a merged range except the top-left one loses its
+background color, and only the outer edge of its borders survives. Save the workbook again and that
+formatting is gone from the file. unifyxl re-reads each merged cell's style from the sheet XML and
+restores it:
+
+```text
+Merged range B2:D3, every cell yellow with thin borders on all sides (as saved by Excel)
+
+            openpyxl                         unifyxl
+B2 (anchor) yellow, borders L/R/T/B          yellow, borders L/R/T/B
+C2          no fill, border T only           yellow, borders L/R/T/B
+C3          no fill, border B only           yellow, borders L/R/T/B
+```
+
+The same API also handles legacy xls (via xlrd + xlwt), and converts between the two formats with
+formatting intact. Unlike pandas, it reads and writes more than values:
 
 - Formatting: fonts, background colors (fills), borders, alignment, number formats
-- Merged cells
+- Merged cells, including the formatting of every cell in the range
 - Column widths, row heights, freeze panes
+- Theme colors (kept as theme references in xlsx)
 
 ## Installation
 
@@ -15,7 +32,7 @@ Unlike pandas, it reads and writes more than just values:
 uv add unifyxl        # or: pip install unifyxl
 ```
 
-Requires Python 3.14 or later. Dependencies: openpyxl, xlrd, xlwt. To install the latest development version, use `uv add git+https://github.com/skrtk98/unifyxl`.
+Requires Python 3.10 or later. Dependencies: openpyxl, xlrd, xlwt. To install the latest development version, use `uv add git+https://github.com/skrtk98/unifyxl`.
 
 ## Usage
 

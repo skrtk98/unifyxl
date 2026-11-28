@@ -20,8 +20,13 @@ from __future__ import annotations
 import colorsys
 import dataclasses
 import re
+import sys
 from dataclasses import dataclass, field
-from typing import Self
+
+if sys.version_info >= (3, 11):
+    from typing import Self
+else:  # pragma: no cover
+    from typing_extensions import Self
 
 __all__ = [
     "BORDER_STYLES",

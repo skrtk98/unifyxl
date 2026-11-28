@@ -88,6 +88,7 @@ Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbo
 | Styles | `CellStyle(font, fill, border, alignment, number_format)`, `Font`, `Fill` (`Fill.solid(color)`), `Border` (`Border.all(style, color)`), `Side`, `Alignment`, `Color` (`Color.theme_color(index, tint)`) |
 
 - Row and column numbers are 1-based. Columns can be given as `"A"` or `1`.
+- Style names such as `"thin"` or `"center"` are plain strings, typed as `Literal` aliases (`BorderStyle`, `FillPattern`, `HorizontalAlignment`, `VerticalAlignment`, `UnderlineStyle`, `VertAlign`), so type checkers such as mypy and Pyright report typos in the style constructors and `Border.all()`, and editors complete the names (`replace()` is not checked statically). An invalid name also raises `ValueError` at runtime. Because of this, passing a variable annotated as plain `str` is a type error even when its value is valid: annotate it with the alias (`style: BorderStyle`), or validate external input first (e.g. `if s in BORDER_STYLES`).
 - Colors are returned as `Color` objects; `color.rgb` is the `"RRGGBB"` value. `None` means "automatic".
 - When setting a color, besides `Color` you can pass `"RRGGBB"`, `"#rrggbb"`, `"AARRGGBB"` or `(r, g, b)`; it is converted to a `Color`.
 - `==` between two `Color` objects is true only when `rgb`, `theme` and `tint` all match. A `Color` never equals a string (`Color("FF0000") == "FF0000"` is false). To compare the visible color, write `color.rgb == "FF0000"`.

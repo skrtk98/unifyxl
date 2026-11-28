@@ -38,13 +38,14 @@ from .styles import (
     Fill,
     Font,
     Side,
+    UnderlineStyle,
 )
 from .utils import CellRange, check_row, column_index, coordinate, parse_coordinate
 
 MAX_ROWS = 65536
 MAX_COLS = 256
 # BIFF font underline codes (FONT record, uls field).
-_UNDERLINE_CODES: dict[str | None, int] = {
+_UNDERLINE_CODES: dict[UnderlineStyle | None, int] = {
     None: 0x00,
     "single": 0x01,
     "double": 0x02,
@@ -52,7 +53,9 @@ _UNDERLINE_CODES: dict[str | None, int] = {
     "doubleAccounting": 0x22,
 }
 assert set(_UNDERLINE_CODES) == set(UNDERLINE_STYLES)
-_UNDERLINE_FROM_CODE = {v: k for k, v in _UNDERLINE_CODES.items()}
+_UNDERLINE_FROM_CODE: dict[int, UnderlineStyle | None] = {
+    v: k for k, v in _UNDERLINE_CODES.items()
+}
 # Formats openpyxl applies when a date/time is assigned to a non-date cell.
 _TIME_FORMATS = {
     _dt.datetime: "yyyy-mm-dd h:mm:ss",

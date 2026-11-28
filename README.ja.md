@@ -84,6 +84,7 @@ wb.save("output.xlsx")                        # 拡張子が違えば変換し�
 | 書式 | `CellStyle(font, fill, border, alignment, number_format)`, `Font`, `Fill`（`Fill.solid(color)`）, `Border`（`Border.all(style, color)`）, `Side`, `Alignment`, `Color`（`Color.theme_color(index, tint)`） |
 
 - 行番号と列番号は 1 始まりです。列は `"A"` と `1` のどちらでも指定できます。
+- `"thin"` や `"center"` などの書式の名前はただの文字列ですが、`Literal` 型の別名（`BorderStyle`、`FillPattern`、`HorizontalAlignment`、`VerticalAlignment`、`UnderlineStyle`、`VertAlign`）で型を付けています。そのため、書式クラスのコンストラクタと `Border.all()` に渡した名前の打ち間違いを mypy や Pyright などの型チェッカーが指摘し、エディタでは名前を補完できます（`replace()` の引数は静的には検査されません）。実行時も、不正な名前は `ValueError` になります。一方、値が正しくても `str` 型と注釈した変数を渡すと型エラーになります。変数を別名で注釈する（`style: BorderStyle`）か、外部からの入力は先に検証してください（`if s in BORDER_STYLES` など）。
 - 色は `Color` 型で返します。`color.rgb` が `"RRGGBB"` の値です。`None` は「自動」です。
 - 色を指定するときは `Color` のほか、`"RRGGBB"`、`"#rrggbb"`、`"AARRGGBB"`、`(r, g, b)` も受け付け、`Color` に変換します。
 - `Color` 同士の `==` は、`rgb`、`theme`、`tint` がすべて一致するときだけ真です。文字列とは等しくなりません（`Color("FF0000") == "FF0000"` は偽）。見た目の色を比べるときは `color.rgb == "FF0000"` と書きます。

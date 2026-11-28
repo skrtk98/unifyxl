@@ -22,3 +22,5 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Test
         run: uv run --python ${{ matrix.python-version }} pytest -q
+      - name: Type-check the public typing
+        run: uv run --python ${{ matrix.python-version }} mypy --strict --warn-unused-ignores tests/typing

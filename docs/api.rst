@@ -38,6 +38,31 @@ Styles
 
 .. autoclass:: Alignment
 
+Style names
+~~~~~~~~~~~
+
+Type aliases for the allowed style names.  They are :data:`typing.Literal`
+types, so type checkers and editors check and complete the names; at runtime
+the values are plain strings.
+
+.. autodata:: FillPattern
+   :no-value:
+
+.. autodata:: BorderStyle
+   :no-value:
+
+.. autodata:: HorizontalAlignment
+   :no-value:
+
+.. autodata:: VerticalAlignment
+   :no-value:
+
+.. autodata:: UnderlineStyle
+   :no-value:
+
+.. autodata:: VertAlign
+   :no-value:
+
 Colors
 ------
 

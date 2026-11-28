@@ -22,6 +22,7 @@ import dataclasses
 import re
 import sys
 from dataclasses import dataclass, field
+from typing import Literal, get_args
 
 if sys.version_info >= (3, 11):
     from typing import Self
@@ -37,44 +38,63 @@ __all__ = [
     "VERTICAL_ALIGNMENTS",
     "Alignment",
     "Border",
+    "BorderStyle",
     "CellStyle",
     "Color",
     "ColorLike",
     "Fill",
+    "FillPattern",
     "Font",
+    "HorizontalAlignment",
     "Side",
+    "UnderlineStyle",
+    "VertAlign",
+    "VerticalAlignment",
     "normalize_color",
 ]
 
-# Index in these tuples == BIFF (xls) code.  Names follow OOXML / openpyxl.
-#: Allowed fill patterns; tuple indexes are BIFF (xls) pattern codes.
-FILL_PATTERNS: tuple[str | None, ...] = (
-    None, "solid", "mediumGray", "darkGray", "lightGray",
+# The allowed style names are Literal types, so type checkers and editors can
+# check and complete them; the tuples below are derived from them for runtime
+# validation.  Names follow OOXML / openpyxl.  The order of each Literal is
+# significant: a name's index in the derived tuple is its BIFF (xls) code.
+
+#: Fill pattern name (``None``, meaning no fill, is accepted separately).
+FillPattern = Literal[
+    "solid", "mediumGray", "darkGray", "lightGray",
     "darkHorizontal", "darkVertical", "darkDown", "darkUp", "darkGrid",
     "darkTrellis", "lightHorizontal", "lightVertical", "lightDown", "lightUp",
     "lightGrid", "lightTrellis", "gray125", "gray0625",
-)
-#: Allowed border lines; tuple indexes are BIFF (xls) border codes.
-BORDER_STYLES: tuple[str | None, ...] = (
-    None, "thin", "medium", "dashed", "dotted", "thick", "double", "hair",
+]
+#: Border line style name (``None``, meaning no line, is accepted separately).
+BorderStyle = Literal[
+    "thin", "medium", "dashed", "dotted", "thick", "double", "hair",
     "mediumDashed", "dashDot", "mediumDashDot", "dashDotDot",
     "mediumDashDotDot", "slantDashDot",
-)
-#: Allowed horizontal alignments, ordered by BIFF (xls) code.
-HORIZONTAL_ALIGNMENTS: tuple[str, ...] = (
+]
+#: Horizontal alignment name.
+HorizontalAlignment = Literal[
     "general", "left", "center", "right", "fill", "justify",
     "centerContinuous", "distributed",
-)
+]
+#: Vertical alignment name.
+VerticalAlignment = Literal["top", "center", "bottom", "justify", "distributed"]
+#: Font underline style name (``None``, meaning no underline, is accepted separately).
+UnderlineStyle = Literal["single", "double", "singleAccounting", "doubleAccounting"]
+#: Font vertical alignment name (``None``, meaning normal text, is accepted separately).
+VertAlign = Literal["superscript", "subscript"]
+
+#: Allowed fill patterns; tuple indexes are BIFF (xls) pattern codes.
+FILL_PATTERNS: tuple[FillPattern | None, ...] = (None, *get_args(FillPattern))
+#: Allowed border lines; tuple indexes are BIFF (xls) border codes.
+BORDER_STYLES: tuple[BorderStyle | None, ...] = (None, *get_args(BorderStyle))
+#: Allowed horizontal alignments, ordered by BIFF (xls) code.
+HORIZONTAL_ALIGNMENTS: tuple[HorizontalAlignment, ...] = get_args(HorizontalAlignment)
 #: Allowed vertical alignments, ordered by BIFF (xls) code.
-VERTICAL_ALIGNMENTS: tuple[str, ...] = (
-    "top", "center", "bottom", "justify", "distributed",
-)
+VERTICAL_ALIGNMENTS: tuple[VerticalAlignment, ...] = get_args(VerticalAlignment)
 #: Font underline styles; ``None`` means no underline.
-UNDERLINE_STYLES: tuple[str | None, ...] = (
-    None, "single", "double", "singleAccounting", "doubleAccounting",
-)
+UNDERLINE_STYLES: tuple[UnderlineStyle | None, ...] = (None, *get_args(UnderlineStyle))
 #: Font vertical alignments, ordered by BIFF (xls) escapement code.
-VERT_ALIGN_STYLES: tuple[str | None, ...] = (None, "superscript", "subscript")
+VERT_ALIGN_STYLES: tuple[VertAlign | None, ...] = (None, *get_args(VertAlign))
 
 _HEX6 = re.compile(r"[0-9A-Fa-f]{6}")
 _HEX8 = re.compile(r"[0-9A-Fa-f]{8}")
@@ -298,13 +318,13 @@ class Font(_StyleBase):
             provided. Defaults to ``None`` to use the workbook's default size.
         bold (bool): Whether to use bold text. Defaults to ``False``.
         italic (bool): Whether to use italic text. Defaults to ``False``.
-        underline (str | None): ``None``, ``"single"``, ``"double"``,
+        underline (UnderlineStyle | None): ``None``, ``"single"``, ``"double"``,
             ``"singleAccounting"``, or ``"doubleAccounting"``. Defaults to
             ``None`` for no underline; see ``UNDERLINE_STYLES``.
         strike (bool): Whether to strike through text. Defaults to ``False``.
         color (Color | None): Text color, accepting ``ColorLike`` inputs during
             construction. Defaults to ``None`` for automatic color.
-        vert_align (str | None): ``None``, ``"superscript"``, or
+        vert_align (VertAlign | None): ``None``, ``"superscript"``, or
             ``"subscript"``. Defaults to ``None`` for normal text.
 
     Raises:
@@ -317,10 +337,10 @@ class Font(_StyleBase):
     size: float | None = None
     bold: bool = False
     italic: bool = False
-    underline: str | None = None
+    underline: UnderlineStyle | None = None
     strike: bool = False
     color: Color | None = None
-    vert_align: str | None = None  # None, "superscript", "subscript"
+    vert_align: VertAlign | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "color", normalize_color(self.color))
@@ -338,7 +358,7 @@ class Fill(_StyleBase):
     background, use ``Fill.solid("FFFF00")``; its visible color is ``fg_color``.
 
     Attributes:
-        pattern (str | None): A value from ``FILL_PATTERNS``, including
+        pattern (FillPattern | None): A value from ``FILL_PATTERNS``, including
             ``"solid"``, gray patterns, and directional patterns. Defaults to
             ``None`` for no fill.
         fg_color (Color | None): Foreground or solid-fill color, accepting
@@ -352,7 +372,7 @@ class Fill(_StyleBase):
         TypeError: A color has an unsupported type.
     """
 
-    pattern: str | None = None
+    pattern: FillPattern | None = None
     fg_color: Color | None = None
     bg_color: Color | None = None
 
@@ -394,7 +414,7 @@ class Side(_StyleBase):
     Use ``replace(**changes)`` to create a modified copy.
 
     Attributes:
-        style (str | None): A value from ``BORDER_STYLES``, such as ``"thin"``,
+        style (BorderStyle | None): A value from ``BORDER_STYLES``, such as ``"thin"``,
             ``"medium"``, ``"dashed"``, or ``"double"``. Defaults to ``None``
             for no line.
         color (Color | None): Line color, accepting ``ColorLike`` inputs.
@@ -405,7 +425,7 @@ class Side(_StyleBase):
         TypeError: The color has an unsupported type.
     """
 
-    style: str | None = None
+    style: BorderStyle | None = None
     color: Color | None = None
 
     def __post_init__(self) -> None:
@@ -432,7 +452,7 @@ class Border(_StyleBase):
     bottom: Side = field(default_factory=Side)
 
     @classmethod
-    def all(cls, style: str = "thin", color: ColorLike | None = None) -> Border:
+    def all(cls, style: BorderStyle | None = "thin", color: ColorLike | None = None) -> Border:
         """Create a box border with the same line on all four edges.
 
         Args:
@@ -459,11 +479,11 @@ class Alignment(_StyleBase):
     Use ``replace(**changes)`` to create a modified copy.
 
     Attributes:
-        horizontal (str): A value from ``HORIZONTAL_ALIGNMENTS``: ``"general"``,
+        horizontal (HorizontalAlignment): A value from ``HORIZONTAL_ALIGNMENTS``: ``"general"``,
             ``"left"``, ``"center"``, ``"right"``, ``"fill"``, ``"justify"``,
             ``"centerContinuous"``, or ``"distributed"``. Defaults to
             ``"general"``.
-        vertical (str): A value from ``VERTICAL_ALIGNMENTS``: ``"top"``,
+        vertical (VerticalAlignment): A value from ``VERTICAL_ALIGNMENTS``: ``"top"``,
             ``"center"``, ``"bottom"``, ``"justify"``, or ``"distributed"``.
             Defaults to ``"bottom"``.
         wrap_text (bool): Whether text wraps within the cell. Defaults to
@@ -479,8 +499,8 @@ class Alignment(_StyleBase):
     Raises:
         ValueError: An alignment choice, indent, or rotation is out of range.
     """
-    horizontal: str = "general"
-    vertical: str = "bottom"
+    horizontal: HorizontalAlignment = "general"
+    vertical: VerticalAlignment = "bottom"
     wrap_text: bool = False
     shrink_to_fit: bool = False
     indent: int = 0

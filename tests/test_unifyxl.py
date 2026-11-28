@@ -1241,3 +1241,29 @@ def test_xls_underline_codes(underline, code, tmp_path):
     xbook.add_sheet("S").write(0, 0, "x", style)
     xbook.save(tmp_path / "x.xls")
     assert unifyxl.load_workbook(tmp_path / "x.xls").active["A1"].font.underline == underline
+
+
+def test_style_constants_keep_biff_order():
+    # Tuple indexes are BIFF (xls) codes, so the order is part of the format.
+    from unifyxl import styles
+
+    assert styles.FILL_PATTERNS == (
+        None, "solid", "mediumGray", "darkGray", "lightGray",
+        "darkHorizontal", "darkVertical", "darkDown", "darkUp", "darkGrid",
+        "darkTrellis", "lightHorizontal", "lightVertical", "lightDown", "lightUp",
+        "lightGrid", "lightTrellis", "gray125", "gray0625",
+    )
+    assert styles.BORDER_STYLES == (
+        None, "thin", "medium", "dashed", "dotted", "thick", "double", "hair",
+        "mediumDashed", "dashDot", "mediumDashDot", "dashDotDot",
+        "mediumDashDotDot", "slantDashDot",
+    )
+    assert styles.HORIZONTAL_ALIGNMENTS == (
+        "general", "left", "center", "right", "fill", "justify",
+        "centerContinuous", "distributed",
+    )
+    assert styles.VERTICAL_ALIGNMENTS == ("top", "center", "bottom", "justify", "distributed")
+    assert styles.UNDERLINE_STYLES == (
+        None, "single", "double", "singleAccounting", "doubleAccounting",
+    )
+    assert styles.VERT_ALIGN_STYLES == (None, "superscript", "subscript")

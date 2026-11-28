@@ -1,41 +1,45 @@
 # unifyxl
 
-openpyxl（xlsx）と xlrd + xlwt（xls）を同じ API で扱うためのラッパーライブラリです。
-pandas と違い、値だけでなく次の情報も読み書きできます。
+English | [日本語](README.ja.md)
 
-- 書式: フォント、背景色（塗りつぶし）、罫線、配置、表示形式
-- セル結合
-- 列幅、行の高さ、ウィンドウ枠の固定
+A wrapper library that handles xlsx (openpyxl) and xls (xlrd + xlwt) through the same API.
+Unlike pandas, it reads and writes more than just values:
 
-## インストール
+- Formatting: fonts, background colors (fills), borders, alignment, number formats
+- Merged cells
+- Column widths, row heights, freeze panes
+
+## Installation
 
 ```sh
-uv add /path/to/unifyxl   # PyPI には未公開。依存: openpyxl, xlrd, xlwt
+uv add git+https://github.com/skrtk98/unifyxl   # not on PyPI; depends on openpyxl, xlrd, xlwt
 ```
 
-## 使い方
+Requires Python 3.14 or later.
+
+## Usage
 
 ```python
 import unifyxl
 from unifyxl import Alignment, Border, Fill, Font, Side
 
-# 読み込み（形式は拡張子ではなく中身で判定）
-wb = unifyxl.load_workbook("input.xls")      # .xlsx / .xlsm も同じ
-ws = wb.active                                # wb["Sheet1"], wb[0] でも可
+# Load (the format is detected from the content, not the extension)
+wb = unifyxl.load_workbook("input.xls")      # same for .xlsx / .xlsm
+ws = wb.active                                # or wb["Sheet1"], wb[0]
 
-cell = ws["B2"]                               # ws.cell(2, 2), ws[2, 2] でも可
-cell.value                                    # 値
-cell.bg_color                                 # 背景色 Color（単色塗りのみ。なければ None）
+cell = ws["B2"]                               # or ws.cell(2, 2), ws[2, 2]
+cell.value                                    # value
+cell.bg_color                                 # background Color (solid fills only; None otherwise)
 cell.bg_color.rgb                             # "RRGGBB"
-cell.font.bold, cell.font.color               # フォント
-cell.border.bottom.style                      # "thin" など
-cell.alignment.horizontal                     # "center" など
-cell.number_format                            # "#,##0" など
-cell.merged_range                             # 結合範囲 CellRange または None
-ws.merged_ranges                              # シート内の結合範囲すべて
+cell.font.bold, cell.font.color               # font
+cell.border.bottom.style                      # "thin", etc.
+cell.alignment.horizontal                     # "center", etc.
+cell.number_format                            # "#,##0", etc.
+cell.merged_range                             # merged range as CellRange, or None
+ws.merged_ranges                              # all merged ranges in the sheet
 
-# 書き込み
-ws["A1"] = "見出し"
+# Write
+ws["A1"] = "Header"
 ws["A1"].font = Font(bold=True, size=14, color="FFFFFF")
 ws["A1"].bg_color = "4472C4"
 ws["A1"].border = Border.all("thin", "000000")
@@ -45,70 +49,70 @@ ws.set_column_width("A", 20)
 ws.set_row_height(1, 30)
 ws.freeze_panes = "A2"
 
-# 一部だけ変える（書式オブジェクトは不変。replace で新しいオブジェクトを作る）
+# Change only part of a style (style objects are immutable; replace() makes a new one)
 ws["B2"].font = ws["B2"].font.replace(italic=True)
 
-# 他のセルの書式を丸ごとコピー（形式をまたいでも可）
+# Copy another cell's whole style (works across formats too)
 ws["C3"].style = ws["A1"].style
 
 wb.save("output.xls")
-wb.save("output.xlsx")                        # 拡張子が違えば変換して保存
+wb.save("output.xlsx")                        # a different extension converts on save
 ```
 
-新規作成は `unifyxl.new_workbook("xlsx")` または `unifyxl.new_workbook("xls")` で行います。
+Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbook("xls")`.
 
-## API の概要
+## API overview
 
-| 対象 | 主な API |
+| Object | Main API |
 |---|---|
-| ブック | `sheetnames`, `worksheets`, `active`, `create_sheet()`, `remove_sheet()`, `del wb[name]`, `save()`, `convert()`, `format`, `theme_colors`, `theme_color()` |
-| シート | `title`, `cell()`, `ws["A1"]`, `ws["A1:C3"]`, `iter_rows()`, `values()`, `append()`, `max_row`, `max_column`, `merge_cells()`, `unmerge_cells()`, `merged_ranges`, `get/set_column_width()`, `get/set_row_height()`, `freeze_panes` |
-| セル | `value`, `style`, `font`, `fill`, `border`, `alignment`, `number_format`, `bg_color`, `merged_range`, `is_merged`, `is_formula`, `coordinate` |
-| 書式 | `CellStyle(font, fill, border, alignment, number_format)`, `Font`, `Fill`（`Fill.solid(color)`）, `Border`（`Border.all(style, color)`）, `Side`, `Alignment`, `Color`（`Color.theme_color(index, tint)`） |
+| Workbook | `sheetnames`, `worksheets`, `active`, `create_sheet()`, `remove_sheet()`, `del wb[name]`, `save()`, `convert()`, `format`, `theme_colors`, `theme_color()` |
+| Worksheet | `title`, `cell()`, `ws["A1"]`, `ws["A1:C3"]`, `iter_rows()`, `values()`, `append()`, `max_row`, `max_column`, `merge_cells()`, `unmerge_cells()`, `merged_ranges`, `get/set_column_width()`, `get/set_row_height()`, `freeze_panes` |
+| Cell | `value`, `style`, `font`, `fill`, `border`, `alignment`, `number_format`, `bg_color`, `merged_range`, `is_merged`, `is_formula`, `coordinate` |
+| Styles | `CellStyle(font, fill, border, alignment, number_format)`, `Font`, `Fill` (`Fill.solid(color)`), `Border` (`Border.all(style, color)`), `Side`, `Alignment`, `Color` (`Color.theme_color(index, tint)`) |
 
-- 行番号と列番号は 1 始まりです。列は `"A"` と `1` のどちらでも指定できます。
-- 色は `Color` 型で返します。`color.rgb` が `"RRGGBB"` の値です。`None` は「自動」です。
-- 色を指定するときは `Color` のほか、`"RRGGBB"`、`"#rrggbb"`、`"AARRGGBB"`、`(r, g, b)` も受け付け、`Color` に変換します。
-- `Color` 同士の `==` は、`rgb`、`theme`、`tint` がすべて一致するときだけ真です。文字列とは等しくなりません（`Color("FF0000") == "FF0000"` は偽）。見た目の色を比べるときは `color.rgb == "FF0000"` と書きます。
-- xlsx のインデックス色は RGB の `Color` に変換して返します。RGB 色やインデックス色に tint が付いている場合は、tint を反映した RGB として返します（その色を含む書式を変えると、tint を反映済みの RGB で保存します。見た目の色は変わりません）。
-- xlsx のテーマ色は、`color.theme`（テーマの色番号）と `color.tint`（-1.0〜1.0）を持つ `Color` として返します。`color.rgb` は tint を反映した RGB です。同じ見た目でも、テーマ色と RGB の色は `==` で等しくなりません。テーマ参照を外した色は `color.without_theme()`、書式全体は `style.without_theme()` で得られます。
-- テーマ色を指定するには `wb.theme_color(4, tint=0.4)` を使います。色番号は `THEME_COLOR_NAMES` の順（0: lt1、1: dk1、2: lt2、3: dk2、4〜9: accent1〜6、10: hlink、11: folHlink）です。RGB の値はそのブックのテーマから求めます。テーマの12色そのものは `wb.theme_colors` で、`"RRGGBB"` の文字列のタプルとして得られます。`Color.theme_color()` は Office 2007〜2010 の既定テーマ（openpyxl が新規ブックに書き込むテーマ）で RGB を求めます。
-- テーマ色は xlsx にはテーマ参照のまま保存されるので、Excel でテーマを切り替えると色も追従します。書式の一部を変えたとき（`cell.font = cell.font.replace(bold=True)` など）も、テーマ参照は残ります。
-- 行は 1〜1048576、列は 1〜16384（A〜XFD）の範囲で指定します。範囲外は `ValueError` になります。
-- 結合範囲の左上以外のセルに値を書くと `MergedCellError` になります。
-- 結合すると左上以外のセルの値と書式は消え、左上セルの罫線が外周のセルに引き継がれます。左上セルに右辺・下辺の罫線がなければ、右下セルの罫線を取り込みます（openpyxl の挙動に両形式をそろえています）。
-- 単位: 列幅は Excel の文字数単位、行の高さはポイントです。行の高さに 0 は指定できません（openpyxl が保存しないため。行を隠す機能は未対応です）。
-- 内部オブジェクトが必要な場合は `wb.openpyxl_workbook`、`ws.openpyxl_worksheet`（xlsx のみ）を使えます。
+- Row and column numbers are 1-based. Columns can be given as `"A"` or `1`.
+- Colors are returned as `Color` objects; `color.rgb` is the `"RRGGBB"` value. `None` means "automatic".
+- When setting a color, besides `Color` you can pass `"RRGGBB"`, `"#rrggbb"`, `"AARRGGBB"` or `(r, g, b)`; it is converted to a `Color`.
+- `==` between two `Color` objects is true only when `rgb`, `theme` and `tint` all match. A `Color` never equals a string (`Color("FF0000") == "FF0000"` is false). To compare the visible color, write `color.rgb == "FF0000"`.
+- xlsx indexed colors are returned as RGB `Color`s. If an RGB or indexed color has a tint, it is returned as the RGB with the tint applied (if you change a style containing that color, it is saved as that tinted RGB; the visible color does not change).
+- xlsx theme colors are returned as `Color`s with `color.theme` (the theme color index) and `color.tint` (-1.0 to 1.0). `color.rgb` is the RGB with the tint applied. A theme color and an RGB color are not `==` even if they look the same. `color.without_theme()` gives the color without its theme reference, and `style.without_theme()` does the same for a whole style.
+- To specify a theme color, use `wb.theme_color(4, tint=0.4)`. Indexes follow `THEME_COLOR_NAMES` (0: lt1, 1: dk1, 2: lt2, 3: dk2, 4-9: accent1-6, 10: hlink, 11: folHlink). The RGB value is resolved from that workbook's theme. `wb.theme_colors` returns the theme's 12 colors as a tuple of `"RRGGBB"` strings. `Color.theme_color()` resolves the RGB with the Office 2007-2010 default theme (the theme openpyxl writes to new workbooks).
+- Theme colors are saved to xlsx as theme references, so they follow a theme change in Excel. The reference is also kept when you change part of a style (e.g. `cell.font = cell.font.replace(bold=True)`).
+- Rows range from 1 to 1048576 and columns from 1 to 16384 (A to XFD). Out-of-range values raise `ValueError`.
+- Writing a value to a merged cell other than the top-left one raises `MergedCellError`.
+- Merging clears the values and styles of all cells except the top-left one, and the top-left cell's borders are carried over to the cells on the edge of the range. If the top-left cell has no right or bottom border, it takes the bottom-right cell's (both formats follow openpyxl's behavior).
+- Units: column width is in Excel character units, row height in points. Row heights must be greater than 0 and at most 409 (0 is not allowed because openpyxl does not save it; hiding rows is not supported yet).
+- If you need the underlying objects, use `wb.openpyxl_workbook` and `ws.openpyxl_worksheet` (xlsx only).
 
-## 形式ごとの違いと制限
+## Format differences and limitations
 
-### xlsx（openpyxl）
-- 幅の指定がない列設定（グループ化や非表示だけの列など）は、openpyxl が幅 13 として読み込みます。このため `set_column_width(col, None)` で幅を消しても、そうした列は読み直すと 13 になります。
-- openpyxl のオブジェクトを直接包んでいるため、触れていない部分（コメント、入力規則など）は openpyxl が保てる範囲で保存されます。
-- 素の openpyxl は読み込み時に結合範囲の左上以外のセルの書式を捨てます（右下セルの右辺・下辺の罫線だけは左上セルへ移して残します）。このため、右上や左下のセルの罫線、塗りつぶし、表示形式などが消えます。unifyxl は読み込み後にシートの XML を読み直し、結合範囲の各セルにファイル上の書式を戻します。
-- 書式の一部（`cell.font = ...` など）を変えたときは、openpyxl の該当する属性だけを変更します。グラデーション塗りつぶしや文字の方向など、unifyxl のモデルで表せない書式も残ります。
-- グラデーション塗りつぶしは読み取れません（塗りつぶしなしとして返します）。
-- テーマ自体（テーマの色の定義）は読み取りだけで、変更はできません。
-- テーマの色は `srgbClr`、`sysClr`、`scrgbClr`、`hslClr` の表記を読み取れます。`prstClr` などそれ以外の表記の色と、`lumMod` などの色補正の子要素が付いた色は、既定テーマの色として扱い、警告を出します。
-- テーマが画像（テクスチャの塗りつぶしなど）を参照している xlsx を読み込んで保存すると、画像は保存されず、テーマの XML には参照だけが残ります。openpyxl が読み込んだテーマの XML だけを書き戻すためです。形式を変換するときは、他のパーツを参照する（`r:embed` などの属性を持つ）テーマの XML は引き継がず、色の定義だけを引き継ぎます。
+### xlsx (openpyxl)
+- Column settings without a width (columns that are only grouped or hidden, etc.) are read by openpyxl as width 13. So even if you clear a width with `set_column_width(col, None)`, such columns read back as 13.
+- Because the openpyxl objects are wrapped directly, parts you don't touch (comments, data validation, etc.) are saved as far as openpyxl preserves them.
+- Plain openpyxl drops the styles of merged cells other than the top-left one on load (it only moves the bottom-right cell's right and bottom borders to the top-left cell). As a result, borders of the top-right and bottom-left cells, fills, number formats and so on are lost. unifyxl re-reads the sheet XML after loading and restores each merged cell's style from the file.
+- When you change part of a style (`cell.font = ...` etc.), only the corresponding openpyxl attribute is changed, so formatting the unifyxl model cannot express, such as gradient fills and text direction, is kept.
+- Gradient fills cannot be read (they are returned as no fill).
+- The theme itself (its color definitions) is read-only and cannot be changed.
+- Theme colors in the `srgbClr`, `sysClr`, `scrgbClr` and `hslClr` notations are read. Colors in other notations such as `prstClr`, and colors with color transform child elements such as `lumMod`, are treated as the default theme color, with a warning.
+- If you load and save an xlsx whose theme references images (texture fills, etc.), the images are not saved and only the references remain in the theme XML, because openpyxl writes back only the theme XML it loaded. When converting formats, a theme XML that references other parts (has attributes such as `r:embed`) is not carried over; only its color definitions are.
 
-### xls（xlrd + xlwt）
-- xlrd は読み込み専用、xlwt は書き出し専用です。そのため xls は読み込み時にメモリ上のモデルへ変換し、保存時に xlwt で作り直します。**グラフ、画像、コメント、入力規則、条件付き書式などは保存されません。**
-- xlrd は数式を読めません。xls を読むと、数式のセルには最後に計算された値が入っています。`"=A1*2"` のような文字列を書き込むと、xlwt の数式として保存されます（xlwt が解釈できない数式は保存時に `ValueError`）。xlwt は計算結果を書かないため、unifyxl で xls から読み直すと空文字列になります。
-- 色はパレット（56 色）に割り当てます。読み込んだファイルのパレットを引き継ぎ、表示形式の `[Color10]` などが参照する色は保持します。空きが足りない場合は、使用セル数の少ない色から最も近い色に置き換え、警告を出します。
-- 上限は 65536 行 × 256 列、異なる書式の組み合わせは 4000 種類です。超えると `FormatLimitError` になります。xlsx から xls へ変換するときも同じです。
-- インデントは 15 までです（それより大きい値は 15 に丸めます）。
-- 整数値の数値は `int` として返します（xlsx と結果をそろえるため）。
-- xls にはテーマがないため、テーマ色は RGB の値だけを保存します。xls のファイルを読み込んだブックの `theme_colors` は、Office 2007〜2010 の既定テーマを返します。メモリ上のモデルではテーマ参照を保持するので、xls のブックで指定したテーマ色を xlsx として保存すると、テーマ参照のまま書き出されます。
-- 形式を変換すると、テーマの色の定義も引き継ぎます。独自テーマの xlsx を xls に変換してから xlsx に戻しても、テーマ参照の指す色は変わりません。
+### xls (xlrd + xlwt)
+- xlrd only reads and xlwt only writes. So xls files are converted into an in-memory model on load and rebuilt with xlwt on save. **Charts, images, comments, data validation, conditional formatting and the like are not saved.**
+- xlrd cannot read formulas. When you read an xls file, formula cells contain their last calculated value. Writing a string such as `"=A1*2"` saves it as an xlwt formula (formulas xlwt cannot parse raise `ValueError` on save). xlwt does not write calculated results, so reading the file back with unifyxl gives an empty string.
+- Colors are assigned to the palette (56 colors). The palette of a loaded file is kept, as are colors referenced by number formats such as `[Color10]`. If there are not enough free slots, the colors used by the fewest cells are replaced by the nearest color, with a warning.
+- The limits are 65536 rows × 256 columns and 4000 distinct cell formats. Exceeding them raises `FormatLimitError`, also when converting from xlsx to xls.
+- Indentation is limited to 15 (larger values are clipped to 15).
+- Integral numbers are returned as `int` (to match xlsx results).
+- xls has no themes, so only the RGB value of a theme color is saved. For a workbook loaded from an xls file, `theme_colors` returns the Office 2007-2010 default theme. The in-memory model keeps theme references, so theme colors set in an xls workbook are written as theme references when it is saved as xlsx.
+- Converting formats also carries over the theme's color definitions. Even if you convert an xlsx with a custom theme to xls and back to xlsx, the colors theme references point to do not change.
 
-### 共通
-- 値には `str`、`int`、`float`、`bool`、`datetime`、`date`、`time`、`timedelta`、`Decimal`（`float` に変換）、`None` を使えます。NaN と無限大は `ValueError`、32767 文字を超える文字列は `FormatLimitError` になります。
-- 日付や時刻を代入すると、表示形式が日付形式でない場合は `yyyy-mm-dd h:mm:ss` などを自動で設定します（openpyxl と同じ挙動）。読み込むと日付は `datetime`、1 未満の値は `time`、`[h]:mm:ss` のような経過時間の形式は `timedelta` で返ります。時刻の精度は両形式ともミリ秒です（openpyxl と同じく、マイクロ秒はミリ秒に丸めます）。
-- `"=..."` で始まる文字列を代入すると数式、`"#DIV/0!"` などのエラー値の文字列を代入するとエラー値になります（openpyxl と同じ挙動）。ファイルから読んだ「= で始まる普通の文字列」は、保存や変換をしても文字列のまま扱います。
-- 行や列の挿入・削除、斜めの罫線、セルの保護、ハイパーリンクには対応していません。
+### Both formats
+- Values can be `str`, `int`, `float`, `bool`, `datetime`, `date`, `time`, `timedelta`, `Decimal` (converted to `float`) or `None`. NaN and infinity raise `ValueError`; strings longer than 32767 characters raise `FormatLimitError`.
+- Assigning a date or time sets a number format such as `yyyy-mm-dd h:mm:ss` automatically if the current number format is not a date format (same as openpyxl). On load, dates are returned as `datetime`, values below 1 as `time`, and elapsed-time formats such as `[h]:mm:ss` as `timedelta`. Time precision is milliseconds in both formats (like openpyxl, microseconds are rounded to milliseconds).
+- Assigning a string starting with `"="` creates a formula, and assigning an error value string such as `"#DIV/0!"` creates an error value (same as openpyxl). A plain string starting with "=" read from a file stays a string when saved or converted.
+- Inserting or deleting rows and columns, diagonal borders, cell protection and hyperlinks are not supported.
 
-## 開発
+## Development
 
 ```sh
 uv sync

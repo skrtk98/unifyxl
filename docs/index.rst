@@ -22,7 +22,7 @@ values:
 Installation
 ------------
 
-Install it from PyPI (Python 3.10 or later):
+Install it from PyPI (Python 3.11 or later):
 
 .. code-block:: sh
 
@@ -39,7 +39,7 @@ Quick start
 .. code-block:: python
 
    import unifyxl
-   from unifyxl import Border, Font
+   from unifyxl import Border, BorderStyle, Font
 
    # The format is detected from the file contents, not the extension.
    wb = unifyxl.load_workbook("input.xls")
@@ -51,7 +51,7 @@ Quick start
    ws["A1"] = "Header"
    ws["A1"].font = Font(bold=True, color="FFFFFF")
    ws["A1"].bg_color = "4472C4"
-   ws["A1"].border = Border.all("thin", "000000")
+   ws["A1"].border = Border.all(BorderStyle.THIN, "000000")
    ws.merge_cells("A1:D1")
 
    wb.save("output.xlsx")   # a different extension converts on save

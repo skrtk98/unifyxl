@@ -28,13 +28,16 @@ C3           塗りなし、罫線 下だけ     黄色、罫線 左右上下
 uv add unifyxl        # または pip install unifyxl
 ```
 
-Python 3.10 以上が必要です。依存パッケージは openpyxl、xlrd、xlwt です。開発中の最新版を使う場合は `uv add git+https://github.com/skrtk98/unifyxl` でインストールします。
+Python 3.11 以上が必要です。依存パッケージは openpyxl、xlrd、xlwt です。開発中の最新版を使う場合は `uv add git+https://github.com/skrtk98/unifyxl` でインストールします。
 
 ## 使い方
 
 ```python
 import unifyxl
-from unifyxl import Alignment, Border, Fill, Font, Side
+from unifyxl import (
+    Alignment, Border, BorderStyle, Fill, Font, HorizontalAlignment, Side,
+    ThemeColor, VerticalAlignment,
+)
 
 # 読み込み（形式は拡張子ではなく中身で判定）
 wb = unifyxl.load_workbook("input.xls")      # .xlsx / .xlsm も同じ
@@ -55,8 +58,9 @@ ws.merged_ranges                              # シート内の結合範囲す�
 ws["A1"] = "見出し"
 ws["A1"].font = Font(bold=True, size=14, color="FFFFFF")
 ws["A1"].bg_color = "4472C4"
-ws["A1"].border = Border.all("thin", "000000")
-ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+ws["A2"].bg_color = wb.theme_color(ThemeColor.ACCENT1, tint=0.4)   # テーマ色（xlsx ではテーマ参照のまま保存）
+ws["A1"].border = Border.all(BorderStyle.THIN, "000000")
+ws["A1"].alignment = Alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER)
 ws.merge_cells("A1:D1")
 ws.set_column_width("A", 20)
 ws.set_row_height(1, 30)
@@ -84,13 +88,13 @@ wb.save("output.xlsx")                        # 拡張子が違えば変換し�
 | 書式 | `CellStyle(font, fill, border, alignment, number_format)`, `Font`, `Fill`（`Fill.solid(color)`）, `Border`（`Border.all(style, color)`）, `Side`, `Alignment`, `Color`（`Color.theme_color(index, tint)`） |
 
 - 行番号と列番号は 1 始まりです。列は `"A"` と `1` のどちらでも指定できます。
-- `"thin"` や `"center"` などの書式の名前はただの文字列ですが、`Literal` 型の別名（`BorderStyle`、`FillPattern`、`HorizontalAlignment`、`VerticalAlignment`、`UnderlineStyle`、`VertAlign`）で型を付けています。そのため、書式クラスのコンストラクタと `Border.all()` に渡した名前の打ち間違いを mypy や Pyright などの型チェッカーが指摘し、エディタでは名前を補完できます（`replace()` の引数は静的には検査されません）。実行時も、不正な名前は `ValueError` になります。一方、値が正しくても `str` 型と注釈した変数を渡すと型エラーになります。変数を別名で注釈する（`style: BorderStyle`）か、外部からの入力は先に検証してください（`if s in BORDER_STYLES` など）。
+- 書式の名前は `StrEnum` のメンバーです。`BorderStyle`、`FillPattern`、`HorizontalAlignment`、`VerticalAlignment`、`UnderlineStyle`、`VertAlign` があり、`BorderStyle.THIN` や `HorizontalAlignment.CENTER` のように指定します。各メンバーは OOXML の文字列と等しく（`BorderStyle.THIN == "thin"`）、セルから読み取った値も常にメンバーです。実行時は文字列（`Border.all("thin")`）も受け付け、不正な名前は `ValueError` になります。ただし mypy や Pyright などの型チェッカーはメンバーしか受け付けないので、打ち間違いを実行前に見つけられます。
 - 色は `Color` 型で返します。`color.rgb` が `"RRGGBB"` の値です。`None` は「自動」です。
 - 色を指定するときは `Color` のほか、`"RRGGBB"`、`"#rrggbb"`、`"AARRGGBB"`、`(r, g, b)` も受け付け、`Color` に変換します。
 - `Color` 同士の `==` は、`rgb`、`theme`、`tint` がすべて一致するときだけ真です。文字列とは等しくなりません（`Color("FF0000") == "FF0000"` は偽）。見た目の色を比べるときは `color.rgb == "FF0000"` と書きます。
 - xlsx のインデックス色は RGB の `Color` に変換して返します。RGB 色やインデックス色に tint が付いている場合は、tint を反映した RGB として返します（その色を含む書式を変えると、tint を反映済みの RGB で保存します。見た目の色は変わりません）。
 - xlsx のテーマ色は、`color.theme`（テーマの色番号）と `color.tint`（-1.0〜1.0）を持つ `Color` として返します。`color.rgb` は tint を反映した RGB です。同じ見た目でも、テーマ色と RGB の色は `==` で等しくなりません。テーマ参照を外した色は `color.without_theme()`、書式全体は `style.without_theme()` で得られます。
-- テーマ色を指定するには `wb.theme_color(4, tint=0.4)` を使います。色番号は `THEME_COLOR_NAMES` の順（0: lt1、1: dk1、2: lt2、3: dk2、4〜9: accent1〜6、10: hlink、11: folHlink）です。RGB の値はそのブックのテーマから求めます。テーマの12色そのものは `wb.theme_colors` で、`"RRGGBB"` の文字列のタプルとして得られます。`Color.theme_color()` は Office 2007〜2010 の既定テーマ（openpyxl が新規ブックに書き込むテーマ）で RGB を求めます。
+- テーマ色を指定するには `wb.theme_color(ThemeColor.ACCENT1, tint=0.4)` を使います。`ThemeColor` は、セルが参照するテーマの色番号の `IntEnum` です。`LIGHT1`（0、lt1）、`DARK1`（1、dk1）、`LIGHT2`（2）、`DARK2`（3）、`ACCENT1`〜`ACCENT6`（4〜9）、`HYPERLINK`（10）、`FOLLOWED_HYPERLINK`（11）があり、`THEME_COLOR_NAMES` の順に並んでいます。テーマの XML では dk1 が先ですが、この番号では明るい色が先です。セルから読み取ったテーマ色の `color.theme` は `ThemeColor` です。RGB の値はそのブックのテーマから求めます。テーマの12色そのものは `wb.theme_colors` で、`"RRGGBB"` の文字列のタプルとして得られます。`Color.theme_color()` は Office 2007〜2010 の既定テーマ（openpyxl が新規ブックに書き込むテーマ）で RGB を求めます。
 - テーマ色は xlsx にはテーマ参照のまま保存されるので、Excel でテーマを切り替えると色も追従します。書式の一部を変えたとき（`cell.font = cell.font.replace(bold=True)` など）も、テーマ参照は残ります。
 - 行は 1〜1048576、列は 1〜16384（A〜XFD）の範囲で指定します。範囲外は `ValueError` になります。
 - 結合範囲の左上以外のセルに値を書くと `MergedCellError` になります。

@@ -24,38 +24,98 @@ from xlrd.formatting import excel_default_palette_b8
 from ._base import ERROR_CODES, CellValue, Workbook, Worksheet
 from .exceptions import FormatLimitError
 from .styles import (
-    BORDER_STYLES,
     DEFAULT_THEME_COLORS,
-    FILL_PATTERNS,
-    HORIZONTAL_ALIGNMENTS,
-    UNDERLINE_STYLES,
-    VERT_ALIGN_STYLES,
-    VERTICAL_ALIGNMENTS,
     Alignment,
     Border,
+    BorderStyle,
     CellStyle,
     Color,
     Fill,
+    FillPattern,
     Font,
+    HorizontalAlignment,
     Side,
     UnderlineStyle,
+    VertAlign,
+    VerticalAlignment,
 )
 from .utils import CellRange, check_row, column_index, coordinate, parse_coordinate
 
 MAX_ROWS = 65536
 MAX_COLS = 256
-# BIFF font underline codes (FONT record, uls field).
+# BIFF codes of the style enums (MS-XLS FONT and XF records).
 _UNDERLINE_CODES: dict[UnderlineStyle | None, int] = {
     None: 0x00,
-    "single": 0x01,
-    "double": 0x02,
-    "singleAccounting": 0x21,
-    "doubleAccounting": 0x22,
+    UnderlineStyle.SINGLE: 0x01,
+    UnderlineStyle.DOUBLE: 0x02,
+    UnderlineStyle.SINGLE_ACCOUNTING: 0x21,
+    UnderlineStyle.DOUBLE_ACCOUNTING: 0x22,
 }
-assert set(_UNDERLINE_CODES) == set(UNDERLINE_STYLES)
-_UNDERLINE_FROM_CODE: dict[int, UnderlineStyle | None] = {
-    v: k for k, v in _UNDERLINE_CODES.items()
+_VERT_ALIGN_CODES: dict[VertAlign | None, int] = {
+    None: 0,
+    VertAlign.SUPERSCRIPT: 1,
+    VertAlign.SUBSCRIPT: 2,
 }
+_FILL_PATTERN_CODES: dict[FillPattern | None, int] = {
+    None: 0,
+    FillPattern.SOLID: 1,
+    FillPattern.MEDIUM_GRAY: 2,
+    FillPattern.DARK_GRAY: 3,
+    FillPattern.LIGHT_GRAY: 4,
+    FillPattern.DARK_HORIZONTAL: 5,
+    FillPattern.DARK_VERTICAL: 6,
+    FillPattern.DARK_DOWN: 7,
+    FillPattern.DARK_UP: 8,
+    FillPattern.DARK_GRID: 9,
+    FillPattern.DARK_TRELLIS: 10,
+    FillPattern.LIGHT_HORIZONTAL: 11,
+    FillPattern.LIGHT_VERTICAL: 12,
+    FillPattern.LIGHT_DOWN: 13,
+    FillPattern.LIGHT_UP: 14,
+    FillPattern.LIGHT_GRID: 15,
+    FillPattern.LIGHT_TRELLIS: 16,
+    FillPattern.GRAY125: 17,
+    FillPattern.GRAY0625: 18,
+}
+_BORDER_STYLE_CODES: dict[BorderStyle | None, int] = {
+    None: 0,
+    BorderStyle.THIN: 1,
+    BorderStyle.MEDIUM: 2,
+    BorderStyle.DASHED: 3,
+    BorderStyle.DOTTED: 4,
+    BorderStyle.THICK: 5,
+    BorderStyle.DOUBLE: 6,
+    BorderStyle.HAIR: 7,
+    BorderStyle.MEDIUM_DASHED: 8,
+    BorderStyle.DASH_DOT: 9,
+    BorderStyle.MEDIUM_DASH_DOT: 10,
+    BorderStyle.DASH_DOT_DOT: 11,
+    BorderStyle.MEDIUM_DASH_DOT_DOT: 12,
+    BorderStyle.SLANT_DASH_DOT: 13,
+}
+_HORIZONTAL_CODES: dict[HorizontalAlignment, int] = {
+    HorizontalAlignment.GENERAL: 0,
+    HorizontalAlignment.LEFT: 1,
+    HorizontalAlignment.CENTER: 2,
+    HorizontalAlignment.RIGHT: 3,
+    HorizontalAlignment.FILL: 4,
+    HorizontalAlignment.JUSTIFY: 5,
+    HorizontalAlignment.CENTER_CONTINUOUS: 6,
+    HorizontalAlignment.DISTRIBUTED: 7,
+}
+_VERTICAL_CODES: dict[VerticalAlignment, int] = {
+    VerticalAlignment.TOP: 0,
+    VerticalAlignment.CENTER: 1,
+    VerticalAlignment.BOTTOM: 2,
+    VerticalAlignment.JUSTIFY: 3,
+    VerticalAlignment.DISTRIBUTED: 4,
+}
+_UNDERLINE_FROM_CODE = {v: k for k, v in _UNDERLINE_CODES.items()}
+_VERT_ALIGN_FROM_CODE = {v: k for k, v in _VERT_ALIGN_CODES.items()}
+_FILL_PATTERN_FROM_CODE = {v: k for k, v in _FILL_PATTERN_CODES.items()}
+_BORDER_STYLE_FROM_CODE = {v: k for k, v in _BORDER_STYLE_CODES.items()}
+_HORIZONTAL_FROM_CODE = {v: k for k, v in _HORIZONTAL_CODES.items()}
+_VERTICAL_FROM_CODE = {v: k for k, v in _VERTICAL_CODES.items()}
 # Formats openpyxl applies when a date/time is assigned to a non-date cell.
 _TIME_FORMATS = {
     _dt.datetime: "yyyy-mm-dd h:mm:ss",
@@ -402,10 +462,11 @@ class _XlrdReader:
             size=f.height / 20,
             bold=f.weight >= 700 or bool(f.bold),
             italic=bool(f.italic),
-            underline=_UNDERLINE_FROM_CODE.get(f.underline_type, "single" if f.underline_type else None),
+            underline=_UNDERLINE_FROM_CODE.get(
+                f.underline_type, UnderlineStyle.SINGLE if f.underline_type else None),
             strike=bool(f.struck_out),
             color=self.color(f.colour_index),
-            vert_align=VERT_ALIGN_STYLES[f.escapement] if 0 <= f.escapement < 3 else None,
+            vert_align=_VERT_ALIGN_FROM_CODE.get(f.escapement),
         )
 
     def style(self, xf_index: int) -> CellStyle:
@@ -414,13 +475,13 @@ class _XlrdReader:
             return st
         xf = self.book.xf_list[xf_index]
         bk, br, al = xf.background, xf.border, xf.alignment
-        pattern = FILL_PATTERNS[bk.fill_pattern] if bk.fill_pattern < len(FILL_PATTERNS) else "solid"
+        pattern = _FILL_PATTERN_FROM_CODE.get(bk.fill_pattern, FillPattern.SOLID)
         fill = Fill() if pattern is None else Fill(
             pattern, self.color(bk.pattern_colour_index), self.color(bk.background_colour_index))
 
         def side(name: str) -> Side:
             code = getattr(br, f"{name}_line_style")
-            s = BORDER_STYLES[code] if code < len(BORDER_STYLES) else "thin"
+            s = _BORDER_STYLE_FROM_CODE.get(code, BorderStyle.THIN)
             return Side(s, self.color(getattr(br, f"{name}_colour_index")) if s else None)
 
         fmt = self.book.format_map.get(xf.format_key)
@@ -429,8 +490,8 @@ class _XlrdReader:
             fill=fill,
             border=Border(side("left"), side("right"), side("top"), side("bottom")),
             alignment=Alignment(
-                horizontal=HORIZONTAL_ALIGNMENTS[al.hor_align] if al.hor_align < 8 else "general",
-                vertical=VERTICAL_ALIGNMENTS[al.vert_align] if al.vert_align < 5 else "bottom",
+                horizontal=_HORIZONTAL_FROM_CODE.get(al.hor_align, HorizontalAlignment.GENERAL),
+                vertical=_VERTICAL_FROM_CODE.get(al.vert_align, VerticalAlignment.BOTTOM),
                 wrap_text=bool(al.text_wrapped),
                 shrink_to_fit=bool(al.shrink_to_fit),
                 indent=al.indent_level,
@@ -609,11 +670,11 @@ class _XlwtWriter:
         f.underline = _UNDERLINE_CODES[st.font.underline]
         f.struck_out = st.font.strike
         f.colour_index = p.get(st.font.color, 0x7FFF)
-        f.escapement = VERT_ALIGN_STYLES.index(st.font.vert_align)
+        f.escapement = _VERT_ALIGN_CODES[st.font.vert_align]
         x.font = f
 
         pat = xlwt.Pattern()
-        pat.pattern = FILL_PATTERNS.index(st.fill.pattern)
+        pat.pattern = _FILL_PATTERN_CODES[st.fill.pattern]
         pat.pattern_fore_colour = p.get(st.fill.fg_color, 0x40)
         pat.pattern_back_colour = p.get(st.fill.bg_color, 0x41)
         x.pattern = pat
@@ -621,14 +682,14 @@ class _XlwtWriter:
         bd = xlwt.Borders()
         for name in ("left", "right", "top", "bottom"):
             s: Side = getattr(st.border, name)
-            setattr(bd, name, BORDER_STYLES.index(s.style))
+            setattr(bd, name, _BORDER_STYLE_CODES[s.style])
             setattr(bd, f"{name}_colour", p.get(s.color, 0x40))
         x.borders = bd
 
         al = xlwt.Alignment()
         a = st.alignment
-        al.horz = HORIZONTAL_ALIGNMENTS.index(a.horizontal)
-        al.vert = VERTICAL_ALIGNMENTS.index(a.vertical)
+        al.horz = _HORIZONTAL_CODES[a.horizontal]
+        al.vert = _VERTICAL_CODES[a.vertical]
         al.wrap = int(a.wrap_text)
         al.shri = int(a.shrink_to_fit)
         al.inde = min(a.indent, 15)

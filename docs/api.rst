@@ -41,32 +41,43 @@ Styles
 Style names
 ~~~~~~~~~~~
 
-Type aliases for the allowed style names.  They are :data:`typing.Literal`
-types, so type checkers and editors check and complete the names; at runtime
-the values are plain strings.
+Style names are :class:`~enum.StrEnum` members whose values are the OOXML /
+openpyxl names, so ``BorderStyle.THIN == "thin"``.  Style constructors also
+accept the plain strings and convert them; values read from cells are always
+members.  Type checkers accept only the members.
 
-.. autodata:: FillPattern
-   :no-value:
+.. autoclass:: FillPattern
+   :members:
+   :undoc-members:
 
-.. autodata:: BorderStyle
-   :no-value:
+.. autoclass:: BorderStyle
+   :members:
+   :undoc-members:
 
-.. autodata:: HorizontalAlignment
-   :no-value:
+.. autoclass:: HorizontalAlignment
+   :members:
+   :undoc-members:
 
-.. autodata:: VerticalAlignment
-   :no-value:
+.. autoclass:: VerticalAlignment
+   :members:
+   :undoc-members:
 
-.. autodata:: UnderlineStyle
-   :no-value:
+.. autoclass:: UnderlineStyle
+   :members:
+   :undoc-members:
 
-.. autodata:: VertAlign
-   :no-value:
+.. autoclass:: VertAlign
+   :members:
+   :undoc-members:
 
 Colors
 ------
 
 .. autoclass:: Color
+
+.. autoclass:: ThemeColor
+   :members:
+   :undoc-members:
 
 .. autodata:: ColorLike
    :no-value:
@@ -130,18 +141,6 @@ access to the wrapped openpyxl objects.
 
 Constants
 ---------
-
-.. autodata:: unifyxl.styles.FILL_PATTERNS
-
-.. autodata:: unifyxl.styles.BORDER_STYLES
-
-.. autodata:: unifyxl.styles.HORIZONTAL_ALIGNMENTS
-
-.. autodata:: unifyxl.styles.VERTICAL_ALIGNMENTS
-
-.. autodata:: unifyxl.styles.UNDERLINE_STYLES
-
-.. autodata:: unifyxl.styles.VERT_ALIGN_STYLES
 
 .. autodata:: unifyxl.styles.DEFAULT_THEME_COLORS
 

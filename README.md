@@ -32,13 +32,16 @@ formatting intact. Unlike pandas, it reads and writes more than values:
 uv add unifyxl        # or: pip install unifyxl
 ```
 
-Requires Python 3.10 or later. Dependencies: openpyxl, xlrd, xlwt. To install the latest development version, use `uv add git+https://github.com/skrtk98/unifyxl`.
+Requires Python 3.11 or later. Dependencies: openpyxl, xlrd, xlwt. To install the latest development version, use `uv add git+https://github.com/skrtk98/unifyxl`.
 
 ## Usage
 
 ```python
 import unifyxl
-from unifyxl import Alignment, Border, Fill, Font, Side
+from unifyxl import (
+    Alignment, Border, BorderStyle, Fill, Font, HorizontalAlignment, Side,
+    ThemeColor, VerticalAlignment,
+)
 
 # Load (the format is detected from the content, not the extension)
 wb = unifyxl.load_workbook("input.xls")      # same for .xlsx / .xlsm
@@ -49,8 +52,8 @@ cell.value                                    # value
 cell.bg_color                                 # background Color (solid fills only; None otherwise)
 cell.bg_color.rgb                             # "RRGGBB"
 cell.font.bold, cell.font.color               # font
-cell.border.bottom.style                      # "thin", etc.
-cell.alignment.horizontal                     # "center", etc.
+cell.border.bottom.style                      # BorderStyle.THIN, etc. (equals "thin")
+cell.alignment.horizontal                     # HorizontalAlignment.CENTER, etc.
 cell.number_format                            # "#,##0", etc.
 cell.merged_range                             # merged range as CellRange, or None
 ws.merged_ranges                              # all merged ranges in the sheet
@@ -59,8 +62,9 @@ ws.merged_ranges                              # all merged ranges in the sheet
 ws["A1"] = "Header"
 ws["A1"].font = Font(bold=True, size=14, color="FFFFFF")
 ws["A1"].bg_color = "4472C4"
-ws["A1"].border = Border.all("thin", "000000")
-ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+ws["A2"].bg_color = wb.theme_color(ThemeColor.ACCENT1, tint=0.4)   # theme color (kept as a theme reference in xlsx)
+ws["A1"].border = Border.all(BorderStyle.THIN, "000000")
+ws["A1"].alignment = Alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER)
 ws.merge_cells("A1:D1")
 ws.set_column_width("A", 20)
 ws.set_row_height(1, 30)
@@ -88,13 +92,13 @@ Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbo
 | Styles | `CellStyle(font, fill, border, alignment, number_format)`, `Font`, `Fill` (`Fill.solid(color)`), `Border` (`Border.all(style, color)`), `Side`, `Alignment`, `Color` (`Color.theme_color(index, tint)`) |
 
 - Row and column numbers are 1-based. Columns can be given as `"A"` or `1`.
-- Style names such as `"thin"` or `"center"` are plain strings, typed as `Literal` aliases (`BorderStyle`, `FillPattern`, `HorizontalAlignment`, `VerticalAlignment`, `UnderlineStyle`, `VertAlign`), so type checkers such as mypy and Pyright report typos in the style constructors and `Border.all()`, and editors complete the names (`replace()` is not checked statically). An invalid name also raises `ValueError` at runtime. Because of this, passing a variable annotated as plain `str` is a type error even when its value is valid: annotate it with the alias (`style: BorderStyle`), or validate external input first (e.g. `if s in BORDER_STYLES`).
+- Style names are `StrEnum` members: `BorderStyle`, `FillPattern`, `HorizontalAlignment`, `VerticalAlignment`, `UnderlineStyle`, `VertAlign` (e.g. `BorderStyle.THIN`, `HorizontalAlignment.CENTER`). Each member equals its OOXML string (`BorderStyle.THIN == "thin"`), and values read from cells are always members. Constructors also accept the plain strings at runtime (`Border.all("thin")`) and raise `ValueError` for an invalid name, but type checkers such as mypy and Pyright accept only the members, so typos are caught before running.
 - Colors are returned as `Color` objects; `color.rgb` is the `"RRGGBB"` value. `None` means "automatic".
 - When setting a color, besides `Color` you can pass `"RRGGBB"`, `"#rrggbb"`, `"AARRGGBB"` or `(r, g, b)`; it is converted to a `Color`.
 - `==` between two `Color` objects is true only when `rgb`, `theme` and `tint` all match. A `Color` never equals a string (`Color("FF0000") == "FF0000"` is false). To compare the visible color, write `color.rgb == "FF0000"`.
 - xlsx indexed colors are returned as RGB `Color`s. If an RGB or indexed color has a tint, it is returned as the RGB with the tint applied (if you change a style containing that color, it is saved as that tinted RGB; the visible color does not change).
 - xlsx theme colors are returned as `Color`s with `color.theme` (the theme color index) and `color.tint` (-1.0 to 1.0). `color.rgb` is the RGB with the tint applied. A theme color and an RGB color are not `==` even if they look the same. `color.without_theme()` gives the color without its theme reference, and `style.without_theme()` does the same for a whole style.
-- To specify a theme color, use `wb.theme_color(4, tint=0.4)`. Indexes follow `THEME_COLOR_NAMES` (0: lt1, 1: dk1, 2: lt2, 3: dk2, 4-9: accent1-6, 10: hlink, 11: folHlink). The RGB value is resolved from that workbook's theme. `wb.theme_colors` returns the theme's 12 colors as a tuple of `"RRGGBB"` strings. `Color.theme_color()` resolves the RGB with the Office 2007-2010 default theme (the theme openpyxl writes to new workbooks).
+- To specify a theme color, use `wb.theme_color(ThemeColor.ACCENT1, tint=0.4)`. `ThemeColor` is an `IntEnum` of the theme indexes cells refer to: `LIGHT1` (0, lt1), `DARK1` (1, dk1), `LIGHT2` (2), `DARK2` (3), `ACCENT1`-`ACCENT6` (4-9), `HYPERLINK` (10) and `FOLLOWED_HYPERLINK` (11), in `THEME_COLOR_NAMES` order. Light comes before dark here, although the theme XML lists dk1 first. A theme color read from a cell has `color.theme` as a `ThemeColor`. The RGB value is resolved from that workbook's theme. `wb.theme_colors` returns the theme's 12 colors as a tuple of `"RRGGBB"` strings. `Color.theme_color()` resolves the RGB with the Office 2007-2010 default theme (the theme openpyxl writes to new workbooks).
 - Theme colors are saved to xlsx as theme references, so they follow a theme change in Excel. The reference is also kept when you change part of a style (e.g. `cell.font = cell.font.replace(bold=True)`).
 - Rows range from 1 to 1048576 and columns from 1 to 16384 (A to XFD). Out-of-range values raise `ValueError`.
 - Writing a value to a merged cell other than the top-left one raises `MergedCellError`.

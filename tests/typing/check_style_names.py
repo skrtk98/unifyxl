@@ -1,41 +1,45 @@
-"""Static typing checks for the style-name Literal aliases.
+"""Static typing checks for the style-name enums.
 
 Run with ``mypy --strict --warn-unused-ignores tests/typing``.  Lines marked
-``type: ignore[arg-type]`` must stay errors; if the typing ever loosens, the
+``type: ignore[...]`` must stay errors; if the typing ever loosens, the
 ignore becomes unused and mypy fails.
 """
 
 from __future__ import annotations
 
-from unifyxl import Alignment, Border, BorderStyle, Fill, Font, Side
-from unifyxl.styles import BORDER_STYLES
+from typing import assert_type
 
-# Valid names are accepted.
-Font(underline="single", vert_align="superscript")
-Alignment(horizontal="center", vertical="top")
-Border.all("thin")
-Fill(pattern="solid")
+from unifyxl import (
+    Alignment,
+    Border,
+    BorderStyle,
+    Fill,
+    FillPattern,
+    Font,
+    HorizontalAlignment,
+    Side,
+    ThemeColor,
+    UnderlineStyle,
+    VertAlign,
+    VerticalAlignment,
+    new_workbook,
+)
+
+# Enum members are accepted.
+Font(underline=UnderlineStyle.SINGLE, vert_align=VertAlign.SUPERSCRIPT)
+Alignment(horizontal=HorizontalAlignment.CENTER, vertical=VerticalAlignment.TOP)
+Border.all(BorderStyle.THIN)
+Fill(pattern=FillPattern.SOLID)
 Side(None)
+new_workbook("xlsx").theme_color(ThemeColor.ACCENT1, tint=0.4)
 
-# Typos are rejected.
+# Stored values are typed as the enums.
+assert_type(Side(BorderStyle.THIN).style, BorderStyle | None)
+assert_type(Alignment().horizontal, HorizontalAlignment)
+
+# Plain strings work at runtime but are rejected statically, typos included.
+Border.all("thin")  # type: ignore[arg-type]
 Font(underline="sigle")  # type: ignore[arg-type]
-Font(vert_align="super")  # type: ignore[arg-type]
-Alignment(horizontal="centre")  # type: ignore[arg-type]
-Alignment(vertical="middle")  # type: ignore[arg-type]
-Border.all("thinn")  # type: ignore[arg-type]
-Fill(pattern="solidd")  # type: ignore[arg-type]
-Side("bold")  # type: ignore[arg-type]
 
-
-def annotated(style: BorderStyle) -> Border:
-    return Border.all(style)
-
-
-def unannotated(style: str) -> Border:
-    return Border.all(style)  # type: ignore[arg-type]
-
-
-def narrowed(style: str) -> Border:
-    if style in BORDER_STYLES:
-        return Border.all(style)
-    raise ValueError(style)
+# Members of the wrong enum are rejected.
+Alignment(horizontal=VerticalAlignment.CENTER)  # type: ignore[arg-type]

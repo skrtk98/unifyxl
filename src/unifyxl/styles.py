@@ -13,6 +13,11 @@ Colors are :class:`Color` objects with a resolved ``"RRGGBB"`` value in
 hex strings and RGB tuples and normalize them to ``Color`` objects. Theme
 references and tints are retained in xlsx; xls stores only palette colors,
 which may approximate the requested RGB values when the palette is full.
+
+Style names (border lines, fill patterns, alignments, underlines) are
+``StrEnum`` members such as ``BorderStyle.THIN``, equal to their OOXML string
+values.  Constructors also accept the plain strings at runtime and convert
+them to members.  Theme color slots are ``ThemeColor`` members.
 """
 
 from __future__ import annotations
@@ -20,22 +25,13 @@ from __future__ import annotations
 import colorsys
 import dataclasses
 import re
-import sys
 from dataclasses import dataclass, field
-from typing import Literal, get_args
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:  # pragma: no cover
-    from typing_extensions import Self
+from enum import IntEnum, StrEnum
+from typing import Self, TypeVar
 
 __all__ = [
-    "BORDER_STYLES",
-    "FILL_PATTERNS",
-    "HORIZONTAL_ALIGNMENTS",
+    "DEFAULT_THEME_COLORS",
     "THEME_COLOR_NAMES",
-    "UNDERLINE_STYLES",
-    "VERTICAL_ALIGNMENTS",
     "Alignment",
     "Border",
     "BorderStyle",
@@ -47,54 +43,121 @@ __all__ = [
     "Font",
     "HorizontalAlignment",
     "Side",
+    "ThemeColor",
     "UnderlineStyle",
     "VertAlign",
     "VerticalAlignment",
+    "apply_tint",
     "normalize_color",
 ]
 
-# The allowed style names are Literal types, so type checkers and editors can
-# check and complete them; the tuples below are derived from them for runtime
-# validation.  Names follow OOXML / openpyxl.  The order of each Literal is
-# significant: a name's index in the derived tuple is its BIFF (xls) code.
+# Style names are StrEnum members whose values are the OOXML / openpyxl names,
+# so they compare equal to those strings.  Style constructors also accept the
+# plain strings and convert them to members.
 
-#: Fill pattern name (``None``, meaning no fill, is accepted separately).
-FillPattern = Literal[
-    "solid", "mediumGray", "darkGray", "lightGray",
-    "darkHorizontal", "darkVertical", "darkDown", "darkUp", "darkGrid",
-    "darkTrellis", "lightHorizontal", "lightVertical", "lightDown", "lightUp",
-    "lightGrid", "lightTrellis", "gray125", "gray0625",
-]
-#: Border line style name (``None``, meaning no line, is accepted separately).
-BorderStyle = Literal[
-    "thin", "medium", "dashed", "dotted", "thick", "double", "hair",
-    "mediumDashed", "dashDot", "mediumDashDot", "dashDotDot",
-    "mediumDashDotDot", "slantDashDot",
-]
-#: Horizontal alignment name.
-HorizontalAlignment = Literal[
-    "general", "left", "center", "right", "fill", "justify",
-    "centerContinuous", "distributed",
-]
-#: Vertical alignment name.
-VerticalAlignment = Literal["top", "center", "bottom", "justify", "distributed"]
-#: Font underline style name (``None``, meaning no underline, is accepted separately).
-UnderlineStyle = Literal["single", "double", "singleAccounting", "doubleAccounting"]
-#: Font vertical alignment name (``None``, meaning normal text, is accepted separately).
-VertAlign = Literal["superscript", "subscript"]
 
-#: Allowed fill patterns; tuple indexes are BIFF (xls) pattern codes.
-FILL_PATTERNS: tuple[FillPattern | None, ...] = (None, *get_args(FillPattern))
-#: Allowed border lines; tuple indexes are BIFF (xls) border codes.
-BORDER_STYLES: tuple[BorderStyle | None, ...] = (None, *get_args(BorderStyle))
-#: Allowed horizontal alignments, ordered by BIFF (xls) code.
-HORIZONTAL_ALIGNMENTS: tuple[HorizontalAlignment, ...] = get_args(HorizontalAlignment)
-#: Allowed vertical alignments, ordered by BIFF (xls) code.
-VERTICAL_ALIGNMENTS: tuple[VerticalAlignment, ...] = get_args(VerticalAlignment)
-#: Font underline styles; ``None`` means no underline.
-UNDERLINE_STYLES: tuple[UnderlineStyle | None, ...] = (None, *get_args(UnderlineStyle))
-#: Font vertical alignments, ordered by BIFF (xls) escapement code.
-VERT_ALIGN_STYLES: tuple[VertAlign | None, ...] = (None, *get_args(VertAlign))
+class FillPattern(StrEnum):
+    """Fill pattern of a :class:`Fill`; ``None`` means no fill."""
+
+    SOLID = "solid"
+    MEDIUM_GRAY = "mediumGray"
+    DARK_GRAY = "darkGray"
+    LIGHT_GRAY = "lightGray"
+    DARK_HORIZONTAL = "darkHorizontal"
+    DARK_VERTICAL = "darkVertical"
+    DARK_DOWN = "darkDown"
+    DARK_UP = "darkUp"
+    DARK_GRID = "darkGrid"
+    DARK_TRELLIS = "darkTrellis"
+    LIGHT_HORIZONTAL = "lightHorizontal"
+    LIGHT_VERTICAL = "lightVertical"
+    LIGHT_DOWN = "lightDown"
+    LIGHT_UP = "lightUp"
+    LIGHT_GRID = "lightGrid"
+    LIGHT_TRELLIS = "lightTrellis"
+    GRAY125 = "gray125"
+    GRAY0625 = "gray0625"
+
+
+class BorderStyle(StrEnum):
+    """Line style of a :class:`Side`; ``None`` means no line."""
+
+    THIN = "thin"
+    MEDIUM = "medium"
+    DASHED = "dashed"
+    DOTTED = "dotted"
+    THICK = "thick"
+    DOUBLE = "double"
+    HAIR = "hair"
+    MEDIUM_DASHED = "mediumDashed"
+    DASH_DOT = "dashDot"
+    MEDIUM_DASH_DOT = "mediumDashDot"
+    DASH_DOT_DOT = "dashDotDot"
+    MEDIUM_DASH_DOT_DOT = "mediumDashDotDot"
+    SLANT_DASH_DOT = "slantDashDot"
+
+
+class HorizontalAlignment(StrEnum):
+    """Horizontal alignment of an :class:`Alignment`."""
+
+    GENERAL = "general"
+    LEFT = "left"
+    CENTER = "center"
+    RIGHT = "right"
+    FILL = "fill"
+    JUSTIFY = "justify"
+    CENTER_CONTINUOUS = "centerContinuous"
+    DISTRIBUTED = "distributed"
+
+
+class VerticalAlignment(StrEnum):
+    """Vertical alignment of an :class:`Alignment`."""
+
+    TOP = "top"
+    CENTER = "center"
+    BOTTOM = "bottom"
+    JUSTIFY = "justify"
+    DISTRIBUTED = "distributed"
+
+
+class UnderlineStyle(StrEnum):
+    """Underline of a :class:`Font`; ``None`` means no underline."""
+
+    SINGLE = "single"
+    DOUBLE = "double"
+    SINGLE_ACCOUNTING = "singleAccounting"
+    DOUBLE_ACCOUNTING = "doubleAccounting"
+
+
+class VertAlign(StrEnum):
+    """Superscript or subscript of a :class:`Font`; ``None`` means normal text."""
+
+    SUPERSCRIPT = "superscript"
+    SUBSCRIPT = "subscript"
+
+
+class ThemeColor(IntEnum):
+    """Theme color slots, for :meth:`Workbook.theme_color` and :attr:`Color.theme`.
+
+    The values are the theme indexes that cell colors use in xlsx
+    (``<color theme="4"/>``), which follow ``THEME_COLOR_NAMES``.  Note that
+    this order puts the light color first (``LIGHT1`` = 0, ``DARK1`` = 1),
+    while the theme XML itself lists ``dk1`` before ``lt1``.
+    """
+
+    LIGHT1 = 0  #: Light 1 (``lt1``), usually the background (white).
+    DARK1 = 1  #: Dark 1 (``dk1``), usually the text (black).
+    LIGHT2 = 2  #: Light 2 (``lt2``).
+    DARK2 = 3  #: Dark 2 (``dk2``).
+    ACCENT1 = 4  #: Accent 1 (``accent1``).
+    ACCENT2 = 5  #: Accent 2 (``accent2``).
+    ACCENT3 = 6  #: Accent 3 (``accent3``).
+    ACCENT4 = 7  #: Accent 4 (``accent4``).
+    ACCENT5 = 8  #: Accent 5 (``accent5``).
+    ACCENT6 = 9  #: Accent 6 (``accent6``).
+    HYPERLINK = 10  #: Hyperlink (``hlink``).
+    FOLLOWED_HYPERLINK = 11  #: Followed hyperlink (``folHlink``).
+
 
 _HEX6 = re.compile(r"[0-9A-Fa-f]{6}")
 _HEX8 = re.compile(r"[0-9A-Fa-f]{8}")
@@ -169,7 +232,7 @@ class Color:
     """
 
     rgb: str
-    theme: int | None = None
+    theme: ThemeColor | None = None
     tint: float = 0.0
 
     def __post_init__(self) -> None:
@@ -180,6 +243,8 @@ class Color:
             or not 0 <= theme < len(THEME_COLOR_NAMES)
         ):
             raise ValueError(f"theme index must be an int in 0..{len(THEME_COLOR_NAMES) - 1}, not {theme!r}")
+        if theme is not None:
+            object.__setattr__(self, "theme", ThemeColor(theme))
         if isinstance(tint, bool) or not isinstance(tint, (int, float)) or not -1.0 <= tint <= 1.0:
             raise ValueError(f"tint must be a number in -1.0..1.0, not {tint!r}")
         if theme is None and tint:
@@ -278,10 +343,20 @@ def _normalize_rgb(value: object) -> str:
     return s.upper()
 
 
-def _check_choice(name: str, value: object, choices) -> None:
-    if value not in choices:
-        allowed = ", ".join(repr(c) for c in choices)
-        raise ValueError(f"invalid {name}: {value!r} (allowed: {allowed})")
+_E = TypeVar("_E", bound=StrEnum)
+
+
+def _coerce(name: str, value: object, enum: type[_E]) -> _E:
+    """Convert a member or its string value to a member of ``enum``."""
+    try:
+        return enum(value)
+    except ValueError:
+        allowed = ", ".join(repr(m.value) for m in enum)
+        raise ValueError(f"invalid {name}: {value!r} (allowed: {allowed})") from None
+
+
+def _coerce_optional(name: str, value: object, enum: type[_E]) -> _E | None:
+    return None if value is None else _coerce(name, value, enum)
 
 
 class _StyleBase:
@@ -320,7 +395,7 @@ class Font(_StyleBase):
         italic (bool): Whether to use italic text. Defaults to ``False``.
         underline (UnderlineStyle | None): ``None``, ``"single"``, ``"double"``,
             ``"singleAccounting"``, or ``"doubleAccounting"``. Defaults to
-            ``None`` for no underline; see ``UNDERLINE_STYLES``.
+            ``None`` for no underline; see :class:`UnderlineStyle`.
         strike (bool): Whether to strike through text. Defaults to ``False``.
         color (Color | None): Text color, accepting ``ColorLike`` inputs during
             construction. Defaults to ``None`` for automatic color.
@@ -346,8 +421,8 @@ class Font(_StyleBase):
         object.__setattr__(self, "color", normalize_color(self.color))
         if self.size is not None:
             object.__setattr__(self, "size", float(self.size))
-        _check_choice("underline", self.underline, UNDERLINE_STYLES)
-        _check_choice("vert_align", self.vert_align, VERT_ALIGN_STYLES)
+        object.__setattr__(self, "underline", _coerce_optional("underline", self.underline, UnderlineStyle))
+        object.__setattr__(self, "vert_align", _coerce_optional("vert_align", self.vert_align, VertAlign))
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,7 +433,7 @@ class Fill(_StyleBase):
     background, use ``Fill.solid("FFFF00")``; its visible color is ``fg_color``.
 
     Attributes:
-        pattern (FillPattern | None): A value from ``FILL_PATTERNS``, including
+        pattern (FillPattern | None): A :class:`FillPattern` member, including
             ``"solid"``, gray patterns, and directional patterns. Defaults to
             ``None`` for no fill.
         fg_color (Color | None): Foreground or solid-fill color, accepting
@@ -377,7 +452,7 @@ class Fill(_StyleBase):
     bg_color: Color | None = None
 
     def __post_init__(self) -> None:
-        _check_choice("pattern", self.pattern, FILL_PATTERNS)
+        object.__setattr__(self, "pattern", _coerce_optional("pattern", self.pattern, FillPattern))
         object.__setattr__(self, "fg_color", normalize_color(self.fg_color))
         object.__setattr__(self, "bg_color", normalize_color(self.bg_color))
 
@@ -414,7 +489,7 @@ class Side(_StyleBase):
     Use ``replace(**changes)`` to create a modified copy.
 
     Attributes:
-        style (BorderStyle | None): A value from ``BORDER_STYLES``, such as ``"thin"``,
+        style (BorderStyle | None): A :class:`BorderStyle` member, such as ``BorderStyle.THIN``,
             ``"medium"``, ``"dashed"``, or ``"double"``. Defaults to ``None``
             for no line.
         color (Color | None): Line color, accepting ``ColorLike`` inputs.
@@ -429,7 +504,7 @@ class Side(_StyleBase):
     color: Color | None = None
 
     def __post_init__(self) -> None:
-        _check_choice("border style", self.style, BORDER_STYLES)
+        object.__setattr__(self, "style", _coerce_optional("border style", self.style, BorderStyle))
         object.__setattr__(self, "color", normalize_color(self.color))
 
 
@@ -452,11 +527,11 @@ class Border(_StyleBase):
     bottom: Side = field(default_factory=Side)
 
     @classmethod
-    def all(cls, style: BorderStyle | None = "thin", color: ColorLike | None = None) -> Border:
+    def all(cls, style: BorderStyle | None = BorderStyle.THIN, color: ColorLike | None = None) -> Border:
         """Create a box border with the same line on all four edges.
 
         Args:
-            style: Line style from ``BORDER_STYLES``. Defaults to ``"thin"``.
+            style: Line style from :class:`BorderStyle`. Defaults to ``BorderStyle.THIN``.
                 ``None`` removes the line.
             color: Color input accepted by :func:`normalize_color`. Defaults to
                 ``None`` for automatic color.
@@ -479,11 +554,11 @@ class Alignment(_StyleBase):
     Use ``replace(**changes)`` to create a modified copy.
 
     Attributes:
-        horizontal (HorizontalAlignment): A value from ``HORIZONTAL_ALIGNMENTS``: ``"general"``,
+        horizontal (HorizontalAlignment): A :class:`HorizontalAlignment` member: ``"general"``,
             ``"left"``, ``"center"``, ``"right"``, ``"fill"``, ``"justify"``,
             ``"centerContinuous"``, or ``"distributed"``. Defaults to
             ``"general"``.
-        vertical (VerticalAlignment): A value from ``VERTICAL_ALIGNMENTS``: ``"top"``,
+        vertical (VerticalAlignment): A :class:`VerticalAlignment` member: ``"top"``,
             ``"center"``, ``"bottom"``, ``"justify"``, or ``"distributed"``.
             Defaults to ``"bottom"``.
         wrap_text (bool): Whether text wraps within the cell. Defaults to
@@ -499,8 +574,8 @@ class Alignment(_StyleBase):
     Raises:
         ValueError: An alignment choice, indent, or rotation is out of range.
     """
-    horizontal: HorizontalAlignment = "general"
-    vertical: VerticalAlignment = "bottom"
+    horizontal: HorizontalAlignment = HorizontalAlignment.GENERAL
+    vertical: VerticalAlignment = VerticalAlignment.BOTTOM
     wrap_text: bool = False
     shrink_to_fit: bool = False
     indent: int = 0
@@ -509,8 +584,8 @@ class Alignment(_StyleBase):
     text_rotation: int = 0
 
     def __post_init__(self) -> None:
-        _check_choice("horizontal alignment", self.horizontal, HORIZONTAL_ALIGNMENTS)
-        _check_choice("vertical alignment", self.vertical, VERTICAL_ALIGNMENTS)
+        object.__setattr__(self, "horizontal", _coerce("horizontal alignment", self.horizontal, HorizontalAlignment))
+        object.__setattr__(self, "vertical", _coerce("vertical alignment", self.vertical, VerticalAlignment))
         if not (0 <= self.text_rotation <= 180 or self.text_rotation == 255):
             raise ValueError(f"invalid text_rotation: {self.text_rotation!r}")
         if not 0 <= self.indent <= 255:

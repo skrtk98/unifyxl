@@ -1208,15 +1208,6 @@ def test_auto_sheet_name_skips_names_differing_only_in_case(fmt):
     assert ws.title == "Sheet4"
 
 
-def test_style_constants_are_immutable():
-    from unifyxl import styles
-
-    for name in ("FILL_PATTERNS", "BORDER_STYLES", "HORIZONTAL_ALIGNMENTS",
-                 "VERTICAL_ALIGNMENTS", "UNDERLINE_STYLES", "VERT_ALIGN_STYLES",
-                 "THEME_COLOR_NAMES", "DEFAULT_THEME_COLORS"):
-        assert isinstance(getattr(styles, name), tuple), name
-
-
 @pytest.mark.parametrize(("underline", "code"), [
     (None, 0x00), ("single", 0x01), ("double", 0x02),
     ("singleAccounting", 0x21), ("doubleAccounting", 0x22),
@@ -1243,27 +1234,86 @@ def test_xls_underline_codes(underline, code, tmp_path):
     assert unifyxl.load_workbook(tmp_path / "x.xls").active["A1"].font.underline == underline
 
 
-def test_style_constants_keep_biff_order():
-    # Tuple indexes are BIFF (xls) codes, so the order is part of the format.
-    from unifyxl import styles
+def test_style_names_are_str_enums():
+    from unifyxl import BorderStyle, HorizontalAlignment, UnderlineStyle
 
-    assert styles.FILL_PATTERNS == (
-        None, "solid", "mediumGray", "darkGray", "lightGray",
-        "darkHorizontal", "darkVertical", "darkDown", "darkUp", "darkGrid",
-        "darkTrellis", "lightHorizontal", "lightVertical", "lightDown", "lightUp",
-        "lightGrid", "lightTrellis", "gray125", "gray0625",
-    )
-    assert styles.BORDER_STYLES == (
-        None, "thin", "medium", "dashed", "dotted", "thick", "double", "hair",
-        "mediumDashed", "dashDot", "mediumDashDot", "dashDotDot",
-        "mediumDashDotDot", "slantDashDot",
-    )
-    assert styles.HORIZONTAL_ALIGNMENTS == (
-        "general", "left", "center", "right", "fill", "justify",
-        "centerContinuous", "distributed",
-    )
-    assert styles.VERTICAL_ALIGNMENTS == ("top", "center", "bottom", "justify", "distributed")
-    assert styles.UNDERLINE_STYLES == (
-        None, "single", "double", "singleAccounting", "doubleAccounting",
-    )
-    assert styles.VERT_ALIGN_STYLES == (None, "superscript", "subscript")
+    # Constructors accept members and plain strings, and store members.
+    assert Side(BorderStyle.THIN) == Side("thin")
+    assert Side("thin").style is BorderStyle.THIN
+    a = Alignment(horizontal="center")
+    assert a.horizontal is HorizontalAlignment.CENTER
+    assert a.horizontal == "center"  # StrEnum compares equal to its value
+    assert Font(underline="double").underline is UnderlineStyle.DOUBLE
+    with pytest.raises(ValueError, match="invalid border style"):
+        Side("thinn")
+    with pytest.raises(ValueError, match="invalid horizontal alignment"):
+        Alignment(horizontal="centre")
+    with pytest.raises(ValueError, match="invalid underline"):
+        Font(underline=1)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_style_names_read_back_as_enums(fmt, tmp_path):
+    from unifyxl import BorderStyle, FillPattern, HorizontalAlignment, VerticalAlignment
+
+    wb = unifyxl.new_workbook(fmt)
+    c = wb.active["A1"]
+    c.border = Border.all("dashed")
+    c.fill = Fill(FillPattern.DARK_GRID, "FF0000", "00FF00")
+    c.alignment = Alignment("right", "top")
+    wb.save(tmp_path / f"e.{fmt}")
+    c = unifyxl.load_workbook(tmp_path / f"e.{fmt}").active["A1"]
+    assert c.border.left.style is BorderStyle.DASHED
+    assert c.fill.pattern is FillPattern.DARK_GRID
+    assert c.alignment.horizontal is HorizontalAlignment.RIGHT
+    assert c.alignment.vertical is VerticalAlignment.TOP
+
+
+def test_theme_color_enum():
+    from unifyxl import Color, ThemeColor
+    from unifyxl.styles import THEME_COLOR_NAMES
+
+    assert [m.value for m in ThemeColor] == list(range(len(THEME_COLOR_NAMES)))
+    assert ThemeColor.LIGHT1 == 0 and ThemeColor.DARK1 == 1
+    assert ThemeColor.FOLLOWED_HYPERLINK == THEME_COLOR_NAMES.index("folHlink")
+    wb = unifyxl.new_workbook("xlsx")
+    c = wb.theme_color(ThemeColor.ACCENT1, tint=0.4)
+    assert c == wb.theme_color(4, tint=0.4)
+    assert c.theme is ThemeColor.ACCENT1
+    assert Color("000000", theme=1).theme is ThemeColor.DARK1
+
+
+def test_xls_style_codes_follow_biff(tmp_path):
+    # Every enum member is written with its MS-XLS code and read back.
+    import xlrd
+
+    from unifyxl import BorderStyle, FillPattern, HorizontalAlignment, VerticalAlignment
+
+    borders = list(BorderStyle)
+    patterns = list(FillPattern)
+    horizontals = list(HorizontalAlignment)
+    verticals = list(VerticalAlignment)
+    n = max(len(borders), len(patterns), len(horizontals), len(verticals))
+    wb = unifyxl.new_workbook("xls")
+    ws = wb.active
+    for i in range(n):
+        c = ws.cell(i + 1, 1, "x")
+        c.border = Border(left=Side(borders[i % len(borders)], "000000"))
+        c.fill = Fill(patterns[i % len(patterns)], "FF0000", "00FF00")
+        c.alignment = Alignment(horizontals[i % len(horizontals)], verticals[i % len(verticals)])
+    wb.save(tmp_path / "codes.xls")
+    book = xlrd.open_workbook(tmp_path / "codes.xls", formatting_info=True)
+    sh = book.sheet_by_index(0)
+    for i in range(n):
+        xf = book.xf_list[sh.cell_xf_index(i, 0)]
+        assert xf.border.left_line_style == i % len(borders) + 1
+        assert xf.background.fill_pattern == i % len(patterns) + 1
+        assert xf.alignment.hor_align == i % len(horizontals)
+        assert xf.alignment.vert_align == i % len(verticals)
+    back = unifyxl.load_workbook(tmp_path / "codes.xls").active
+    for i in range(n):
+        c = back.cell(i + 1, 1)
+        assert c.border.left.style is borders[i % len(borders)]
+        assert c.fill.pattern is patterns[i % len(patterns)]
+        assert c.alignment.horizontal is horizontals[i % len(horizontals)]
+        assert c.alignment.vertical is verticals[i % len(verticals)]

@@ -1,0 +1,116 @@
+# unifyxl
+
+openpyxl（xlsx）と xlrd + xlwt（xls）を同じ API で扱うためのラッパーライブラリです。
+pandas と違い、値だけでなく次の情報も読み書きできます。
+
+- 書式: フォント、背景色（塗りつぶし）、罫線、配置、表示形式
+- セル結合
+- 列幅、行の高さ、ウィンドウ枠の固定
+
+## インストール
+
+```sh
+uv add /path/to/unifyxl   # PyPI には未公開。依存: openpyxl, xlrd, xlwt
+```
+
+## 使い方
+
+```python
+import unifyxl
+from unifyxl import Alignment, Border, Fill, Font, Side
+
+# 読み込み（形式は拡張子ではなく中身で判定）
+wb = unifyxl.load_workbook("input.xls")      # .xlsx / .xlsm も同じ
+ws = wb.active                                # wb["Sheet1"], wb[0] でも可
+
+cell = ws["B2"]                               # ws.cell(2, 2), ws[2, 2] でも可
+cell.value                                    # 値
+cell.bg_color                                 # 背景色 Color（単色塗りのみ。なければ None）
+cell.bg_color.rgb                             # "RRGGBB"
+cell.font.bold, cell.font.color               # フォント
+cell.border.bottom.style                      # "thin" など
+cell.alignment.horizontal                     # "center" など
+cell.number_format                            # "#,##0" など
+cell.merged_range                             # 結合範囲 CellRange または None
+ws.merged_ranges                              # シート内の結合範囲すべて
+
+# 書き込み
+ws["A1"] = "見出し"
+ws["A1"].font = Font(bold=True, size=14, color="FFFFFF")
+ws["A1"].bg_color = "4472C4"
+ws["A1"].border = Border.all("thin", "000000")
+ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+ws.merge_cells("A1:D1")
+ws.set_column_width("A", 20)
+ws.set_row_height(1, 30)
+ws.freeze_panes = "A2"
+
+# 一部だけ変える（書式オブジェクトは不変。replace で新しいオブジェクトを作る）
+ws["B2"].font = ws["B2"].font.replace(italic=True)
+
+# 他のセルの書式を丸ごとコピー（形式をまたいでも可）
+ws["C3"].style = ws["A1"].style
+
+wb.save("output.xls")
+wb.save("output.xlsx")                        # 拡張子が違えば変換して保存
+```
+
+新規作成は `unifyxl.new_workbook("xlsx")` または `unifyxl.new_workbook("xls")` で行います。
+
+## API の概要
+
+| 対象 | 主な API |
+|---|---|
+| ブック | `sheetnames`, `worksheets`, `active`, `create_sheet()`, `remove_sheet()`, `del wb[name]`, `save()`, `convert()`, `format`, `theme_colors`, `theme_color()` |
+| シート | `title`, `cell()`, `ws["A1"]`, `ws["A1:C3"]`, `iter_rows()`, `values()`, `append()`, `max_row`, `max_column`, `merge_cells()`, `unmerge_cells()`, `merged_ranges`, `get/set_column_width()`, `get/set_row_height()`, `freeze_panes` |
+| セル | `value`, `style`, `font`, `fill`, `border`, `alignment`, `number_format`, `bg_color`, `merged_range`, `is_merged`, `is_formula`, `coordinate` |
+| 書式 | `CellStyle(font, fill, border, alignment, number_format)`, `Font`, `Fill`（`Fill.solid(color)`）, `Border`（`Border.all(style, color)`）, `Side`, `Alignment`, `Color`（`Color.theme_color(index, tint)`） |
+
+- 行番号と列番号は 1 始まりです。列は `"A"` と `1` のどちらでも指定できます。
+- 色は `Color` 型で返します。`color.rgb` が `"RRGGBB"` の値です。`None` は「自動」です。
+- 色を指定するときは `Color` のほか、`"RRGGBB"`、`"#rrggbb"`、`"AARRGGBB"`、`(r, g, b)` も受け付け、`Color` に変換します。
+- `Color` 同士の `==` は、`rgb`、`theme`、`tint` がすべて一致するときだけ真です。文字列とは等しくなりません（`Color("FF0000") == "FF0000"` は偽）。見た目の色を比べるときは `color.rgb == "FF0000"` と書きます。
+- xlsx のインデックス色は RGB の `Color` に変換して返します。RGB 色やインデックス色に tint が付いている場合は、tint を反映した RGB として返します（その色を含む書式を変えると、tint を反映済みの RGB で保存します。見た目の色は変わりません）。
+- xlsx のテーマ色は、`color.theme`（テーマの色番号）と `color.tint`（-1.0〜1.0）を持つ `Color` として返します。`color.rgb` は tint を反映した RGB です。同じ見た目でも、テーマ色と RGB の色は `==` で等しくなりません。テーマ参照を外した色は `color.without_theme()`、書式全体は `style.without_theme()` で得られます。
+- テーマ色を指定するには `wb.theme_color(4, tint=0.4)` を使います。色番号は `THEME_COLOR_NAMES` の順（0: lt1、1: dk1、2: lt2、3: dk2、4〜9: accent1〜6、10: hlink、11: folHlink）です。RGB の値はそのブックのテーマから求めます。テーマの12色そのものは `wb.theme_colors` で、`"RRGGBB"` の文字列のタプルとして得られます。`Color.theme_color()` は Office 2007〜2010 の既定テーマ（openpyxl が新規ブックに書き込むテーマ）で RGB を求めます。
+- テーマ色は xlsx にはテーマ参照のまま保存されるので、Excel でテーマを切り替えると色も追従します。書式の一部を変えたとき（`cell.font = cell.font.replace(bold=True)` など）も、テーマ参照は残ります。
+- 行は 1〜1048576、列は 1〜16384（A〜XFD）の範囲で指定します。範囲外は `ValueError` になります。
+- 結合範囲の左上以外のセルに値を書くと `MergedCellError` になります。
+- 結合すると左上以外のセルの値と書式は消え、左上セルの罫線が外周のセルに引き継がれます。左上セルに右辺・下辺の罫線がなければ、右下セルの罫線を取り込みます（openpyxl の挙動に両形式をそろえています）。
+- 単位: 列幅は Excel の文字数単位、行の高さはポイントです。行の高さに 0 は指定できません（openpyxl が保存しないため。行を隠す機能は未対応です）。
+- 内部オブジェクトが必要な場合は `wb.openpyxl_workbook`、`ws.openpyxl_worksheet`（xlsx のみ）を使えます。
+
+## 形式ごとの違いと制限
+
+### xlsx（openpyxl）
+- 幅の指定がない列設定（グループ化や非表示だけの列など）は、openpyxl が幅 13 として読み込みます。このため `set_column_width(col, None)` で幅を消しても、そうした列は読み直すと 13 になります。
+- openpyxl のオブジェクトを直接包んでいるため、触れていない部分（コメント、入力規則など）は openpyxl が保てる範囲で保存されます。
+- 素の openpyxl は読み込み時に結合範囲の左上以外のセルの書式を捨てます（右下セルの右辺・下辺の罫線だけは左上セルへ移して残します）。このため、右上や左下のセルの罫線、塗りつぶし、表示形式などが消えます。unifyxl は読み込み後にシートの XML を読み直し、結合範囲の各セルにファイル上の書式を戻します。
+- 書式の一部（`cell.font = ...` など）を変えたときは、openpyxl の該当する属性だけを変更します。グラデーション塗りつぶしや文字の方向など、unifyxl のモデルで表せない書式も残ります。
+- グラデーション塗りつぶしは読み取れません（塗りつぶしなしとして返します）。
+- テーマ自体（テーマの色の定義）は読み取りだけで、変更はできません。
+- テーマの色は `srgbClr`、`sysClr`、`scrgbClr`、`hslClr` の表記を読み取れます。`prstClr` などそれ以外の表記の色と、`lumMod` などの色補正の子要素が付いた色は、既定テーマの色として扱い、警告を出します。
+- テーマが画像（テクスチャの塗りつぶしなど）を参照している xlsx を読み込んで保存すると、画像は保存されず、テーマの XML には参照だけが残ります。openpyxl が読み込んだテーマの XML だけを書き戻すためです。形式を変換するときは、他のパーツを参照する（`r:embed` などの属性を持つ）テーマの XML は引き継がず、色の定義だけを引き継ぎます。
+
+### xls（xlrd + xlwt）
+- xlrd は読み込み専用、xlwt は書き出し専用です。そのため xls は読み込み時にメモリ上のモデルへ変換し、保存時に xlwt で作り直します。**グラフ、画像、コメント、入力規則、条件付き書式などは保存されません。**
+- xlrd は数式を読めません。xls を読むと、数式のセルには最後に計算された値が入っています。`"=A1*2"` のような文字列を書き込むと、xlwt の数式として保存されます（xlwt が解釈できない数式は保存時に `ValueError`）。xlwt は計算結果を書かないため、unifyxl で xls から読み直すと空文字列になります。
+- 色はパレット（56 色）に割り当てます。読み込んだファイルのパレットを引き継ぎ、表示形式の `[Color10]` などが参照する色は保持します。空きが足りない場合は、使用セル数の少ない色から最も近い色に置き換え、警告を出します。
+- 上限は 65536 行 × 256 列、異なる書式の組み合わせは 4000 種類です。超えると `FormatLimitError` になります。xlsx から xls へ変換するときも同じです。
+- インデントは 15 までです（それより大きい値は 15 に丸めます）。
+- 整数値の数値は `int` として返します（xlsx と結果をそろえるため）。
+- xls にはテーマがないため、テーマ色は RGB の値だけを保存します。xls のファイルを読み込んだブックの `theme_colors` は、Office 2007〜2010 の既定テーマを返します。メモリ上のモデルではテーマ参照を保持するので、xls のブックで指定したテーマ色を xlsx として保存すると、テーマ参照のまま書き出されます。
+- 形式を変換すると、テーマの色の定義も引き継ぎます。独自テーマの xlsx を xls に変換してから xlsx に戻しても、テーマ参照の指す色は変わりません。
+
+### 共通
+- 値には `str`、`int`、`float`、`bool`、`datetime`、`date`、`time`、`timedelta`、`Decimal`（`float` に変換）、`None` を使えます。NaN と無限大は `ValueError`、32767 文字を超える文字列は `FormatLimitError` になります。
+- 日付や時刻を代入すると、表示形式が日付形式でない場合は `yyyy-mm-dd h:mm:ss` などを自動で設定します（openpyxl と同じ挙動）。読み込むと日付は `datetime`、1 未満の値は `time`、`[h]:mm:ss` のような経過時間の形式は `timedelta` で返ります。時刻の精度は両形式ともミリ秒です（openpyxl と同じく、マイクロ秒はミリ秒に丸めます）。
+- `"=..."` で始まる文字列を代入すると数式、`"#DIV/0!"` などのエラー値の文字列を代入するとエラー値になります（openpyxl と同じ挙動）。ファイルから読んだ「= で始まる普通の文字列」は、保存や変換をしても文字列のまま扱います。
+- 行や列の挿入・削除、斜めの罫線、セルの保護、ハイパーリンクには対応していません。
+
+## 開発
+
+```sh
+uv sync
+uv run pytest
+```

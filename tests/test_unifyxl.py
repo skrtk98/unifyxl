@@ -1206,3 +1206,38 @@ def test_auto_sheet_name_skips_names_differing_only_in_case(fmt):
     wb.create_sheet("sheet3")
     ws = wb.create_sheet()
     assert ws.title == "Sheet4"
+
+
+def test_style_constants_are_immutable():
+    from unifyxl import styles
+
+    for name in ("FILL_PATTERNS", "BORDER_STYLES", "HORIZONTAL_ALIGNMENTS",
+                 "VERTICAL_ALIGNMENTS", "UNDERLINE_STYLES", "VERT_ALIGN_STYLES",
+                 "THEME_COLOR_NAMES", "DEFAULT_THEME_COLORS"):
+        assert isinstance(getattr(styles, name), tuple), name
+
+
+@pytest.mark.parametrize(("underline", "code"), [
+    (None, 0x00), ("single", 0x01), ("double", 0x02),
+    ("singleAccounting", 0x21), ("doubleAccounting", 0x22),
+])
+def test_xls_underline_codes(underline, code, tmp_path):
+    import xlrd
+    import xlwt
+
+    # Written code matches the BIFF specification.
+    wb = unifyxl.new_workbook("xls")
+    wb.active["A1"] = "x"
+    wb.active["A1"].font = Font(underline=underline)
+    wb.save(tmp_path / "u.xls")
+    book = xlrd.open_workbook(tmp_path / "u.xls", formatting_info=True)
+    xf = book.xf_list[book.sheet_by_index(0).cell_xf_index(0, 0)]
+    assert book.font_list[xf.font_index].underline_type == code
+
+    # A file written independently with that code reads back as the name.
+    xbook = xlwt.Workbook()
+    style = xlwt.XFStyle()
+    style.font.underline = code
+    xbook.add_sheet("S").write(0, 0, "x", style)
+    xbook.save(tmp_path / "x.xls")
+    assert unifyxl.load_workbook(tmp_path / "x.xls").active["A1"].font.underline == underline

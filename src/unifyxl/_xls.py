@@ -43,7 +43,16 @@ from .utils import CellRange, check_row, column_index, coordinate, parse_coordin
 
 MAX_ROWS = 65536
 MAX_COLS = 256
-_UNDERLINE_FROM_CODE = {v: k for k, v in UNDERLINE_STYLES.items()}
+# BIFF font underline codes (FONT record, uls field).
+_UNDERLINE_CODES: dict[str | None, int] = {
+    None: 0x00,
+    "single": 0x01,
+    "double": 0x02,
+    "singleAccounting": 0x21,
+    "doubleAccounting": 0x22,
+}
+assert set(_UNDERLINE_CODES) == set(UNDERLINE_STYLES)
+_UNDERLINE_FROM_CODE = {v: k for k, v in _UNDERLINE_CODES.items()}
 # Formats openpyxl applies when a date/time is assigned to a non-date cell.
 _TIME_FORMATS = {
     _dt.datetime: "yyyy-mm-dd h:mm:ss",
@@ -594,7 +603,7 @@ class _XlwtWriter:
         f.height = round((st.font.size or d.size or 10) * 20)
         f.bold = st.font.bold
         f.italic = st.font.italic
-        f.underline = UNDERLINE_STYLES[st.font.underline]
+        f.underline = _UNDERLINE_CODES[st.font.underline]
         f.struck_out = st.font.strike
         f.colour_index = p.get(st.font.color, 0x7FFF)
         f.escapement = VERT_ALIGN_STYLES.index(st.font.vert_align)

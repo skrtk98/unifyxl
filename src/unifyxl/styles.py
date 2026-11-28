@@ -69,12 +69,10 @@ HORIZONTAL_ALIGNMENTS: tuple[str, ...] = (
 VERTICAL_ALIGNMENTS: tuple[str, ...] = (
     "top", "center", "bottom", "justify", "distributed",
 )
-# BIFF codes: none=0, single=1, double=2, singleAccounting=0x21, doubleAccounting=0x22
-#: Allowed underline names mapped to their BIFF (xls) numeric codes.
-UNDERLINE_STYLES: dict[str | None, int] = {
-    None: 0, "single": 1, "double": 2,
-    "singleAccounting": 0x21, "doubleAccounting": 0x22,
-}
+#: Font underline styles; ``None`` means no underline.
+UNDERLINE_STYLES: tuple[str | None, ...] = (
+    None, "single", "double", "singleAccounting", "doubleAccounting",
+)
 #: Font vertical alignments, ordered by BIFF (xls) escapement code.
 VERT_ALIGN_STYLES: tuple[str | None, ...] = (None, "superscript", "subscript")
 

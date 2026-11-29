@@ -1,6 +1,6 @@
 [project]
 name = "unifyxl"
-version = "0.2.0"
+version = "0.2.1"
 description = "Read and write xlsx and xls without losing merged-cell formatting: one API over openpyxl and xlrd + xlwt"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/skrtk98/unifyxl"
+Homepage = "https://skrtk98.github.io/unifyxl/"
 Documentation = "https://skrtk98.github.io/unifyxl/"
 Repository = "https://github.com/skrtk98/unifyxl"
 Issues = "https://github.com/skrtk98/unifyxl/issues"

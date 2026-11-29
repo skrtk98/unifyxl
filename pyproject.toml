@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://skrtk98.github.io/unifyxl/"
+Homepage = "https://github.com/skrtk98/unifyxl"
 Documentation = "https://skrtk98.github.io/unifyxl/"
 Repository = "https://github.com/skrtk98/unifyxl"
 Issues = "https://github.com/skrtk98/unifyxl/issues"

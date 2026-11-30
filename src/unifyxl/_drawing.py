@@ -7,7 +7,7 @@ import math
 import posixpath
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -17,10 +17,23 @@ from ._dmlcolor import (
     A,
     ThemeStyles,
     color_child,
+    fill_element,
     find_fill,
     read_fill,
     resolve_color,
+    set_fill,
+    set_line,
 )
+from ._shapexml import (
+    check_text,
+    emu,
+    free_id,
+    new_object,
+    paragraph,
+    plain_paragraphs,
+    write_anchor,
+)
+from ._xmlio import branch, child_of, children, flatten
 from .shapes import (
     AbsoluteAnchor,
     AnchorPoint,
@@ -35,9 +48,10 @@ from .shapes import (
     TextParagraph,
     TextRun,
     TwoCellAnchor,
+    clamp_points,
 )
 from .styles import Color
-from .utils import MAX_COLUMN, MAX_ROW
+from .utils import MAX_COLUMN, MAX_ROW, CellRange
 
 if TYPE_CHECKING:
     from ._xlsx import XlsxWorksheet
@@ -107,25 +121,19 @@ class Package:
         return None
 
 
-def branch(el: ET.Element) -> ET.Element | None:
-    """The alternative of an ``mc:AlternateContent`` to read: the first one
-    made of elements we know, else the fallback."""
-    options = [*el.findall(f"{MC}Choice"), *el.findall(f"{MC}Fallback")]
-    for option in options:
-        if len(option) and all(c.tag.startswith((XDR, A, MC)) for c in option):
-            return option
-    return options[-1] if options else None
-
-
-def children(el: ET.Element) -> Iterator[ET.Element]:
-    """Child elements, looking through ``mc:AlternateContent``."""
-    for child in el:
-        if child.tag == f"{MC}AlternateContent":
-            option = branch(child)
-            if option is not None:
-                yield from children(option)
-        else:
-            yield child
+def _remove(holder: ET.Element, el: ET.Element) -> bool:
+    """Remove ``el``, also from the alternative that is read; an alternative
+    left without objects is removed as a whole."""
+    for child in list(holder):
+        if child is el:
+            holder.remove(child)
+            return True
+        option = branch(child) if child.tag == f"{MC}AlternateContent" else None
+        if option is not None and _remove(option, el):
+            if not any(c.tag in (*ANCHOR_TAGS, *_SHAPE_TAGS) for c in children(option)):
+                holder.remove(child)
+            return True
+    return False
 
 
 def drawable(anchor: ET.Element) -> ET.Element | None:
@@ -178,20 +186,44 @@ class Drawing:
 
     sheet: XlsxWorksheet
 
-    def __init__(self, package: Package, part: str) -> None:
+    def __init__(self, package: Package | None = None, part: str = "") -> None:
         self.package = package
         self.part = part
         self.prefixes: dict[str, str] = {}
-        self.root = _xmlio.parse(package.read(part), self.prefixes)
+        if package is None:  # a sheet without a drawing so far
+            self.prefixes = {XDR[1:-1]: "xdr", A[1:-1]: "a"}
+            self.root = ET.Element(f"{XDR}wsDr")
+        else:
+            self.root = _xmlio.parse(package.read(part), self.prefixes)
         #: openpyxl's chart or image for an anchor, by id() of the anchor
         self.objects: dict[int, Any] = {}
         #: what openpyxl held for a picture after loading
-        self.snapshots: dict[int, bytes | None] = {}
+        self.snapshots: dict[int, ET.Element | None] = {}
+        #: the position openpyxl had for it when we last looked
+        self.positions: dict[int, ShapeAnchor] = {}
 
 
     def _present(self, child: ET.Element, ows: Any) -> bool:
         obj = self.objects.get(id(child))
         return obj is None or any(o is obj for o in (*ows._charts, *ows._images))
+
+    def add(self, kind: str, geometry: str, name: str | None, label: str) -> Shape:
+        ident = free_id({int(v) for el in self.root.iter(f"{XDR}cNvPr") if (v := el.get("id", "")).isdecimal()})
+        el = new_object(kind, geometry, f"{label} {ident - 1}" if name is None else check_text("name", name), ident)
+        anchor = ET.Element(f"{XDR}twoCellAnchor")
+        anchor.append(el)
+        ET.SubElement(anchor, f"{XDR}clientData")
+        return Shape(self, anchor, el)
+
+    def remove(self, shape: Shape) -> None:
+        if shape._parent is not None:
+            if len(shape._parent.shapes) == 1:
+                raise ValueError("the last member of a group cannot be removed; remove the group")
+            holder, el = shape._parent._el, shape._el
+        else:
+            holder, el = self.root, shape._anchor_el
+        if not shape._is_present() or not _remove(holder, el):
+            raise ValueError(f"{shape!r} is not on this sheet")
 
     def has_content(self, ows: Any) -> bool:
         return any(self._present(c, ows) and (id(c) in self.objects or prune(c)[0] is not None) for c in self.root)
@@ -238,8 +270,12 @@ def _int(text: str | None, default: int = 0) -> int:
         return default
 
 
+def _emu_points(value: int) -> float:
+    return clamp_points(value / EMU)
+
+
 def _points(el: ET.Element | None, name: str) -> float:
-    return _int(None if el is None else el.get(name)) / EMU
+    return _emu_points(_int(None if el is None else el.get(name)))
 
 
 def _size(el: ET.Element | None, name: str) -> float:
@@ -253,7 +289,8 @@ def _bool(text: str | None) -> bool | None:
 class Shape:
     """A handle to a shape, picture, chart, connector or group on a sheet.
 
-    Obtain handles from :attr:`Worksheet.shapes`, or from :attr:`shapes` of a
+    Assigning to a property changes the shape in the workbook; it is written by
+    the next save. Assigning to a removed shape raises ``ValueError``. Obtain handles from :attr:`Worksheet.shapes`, or from :attr:`shapes` of a
     group. Handles compare equal when they refer to the same object. Lengths
     are in points (1/72 inch).
 
@@ -311,6 +348,25 @@ class Shape:
         pr = self._nv_props()
         return None if pr is None else pr.get(name)
 
+    def _is_present(self) -> bool:
+        if self._parent is not None:
+            return any(s._el is self._el for s in self._parent.shapes) and self._parent._is_present()
+        return any(a is self._anchor_el for a in self._drawing.anchors())
+
+    def _check_present(self) -> None:
+        if not self._is_present():
+            raise ValueError(f"{self!r} is no longer on the sheet")
+
+    def _set_nv(self, name: str, value: str | None) -> None:
+        self._check_present()
+        pr = self._nv_props()
+        if pr is None:
+            raise ValueError(f"a {self.kind.value} without properties cannot be changed")
+        if value is None:
+            pr.attrib.pop(name, None)
+        else:
+            pr.set(name, value)
+
     @property
     def id(self) -> int | None:
         """int | None: Identifier within the drawing; read-only."""
@@ -322,15 +378,27 @@ class Shape:
         """str: Name shown in Excel's selection pane."""
         return self._nv("name") or ""
 
+    @name.setter
+    def name(self, value: str) -> None:
+        self._set_nv("name", check_text("name", value))
+
     @property
     def description(self) -> str:
-        """str: Alternative text."""
+        """str: Alternative text. Assign ``""`` to remove it."""
         return self._nv("descr") or ""
+
+    @description.setter
+    def description(self, value: str) -> None:
+        self._set_nv("descr", check_text("description", value) or None)
 
     @property
     def hidden(self) -> bool:
         """bool: Whether the shape itself is hidden."""
         return bool(_bool(self._nv("hidden")))
+
+    @hidden.setter
+    def hidden(self, value: bool) -> None:
+        self._set_nv("hidden", "1" if value else None)
 
     @property
     def shapes(self) -> tuple[Shape, ...]:
@@ -348,13 +416,12 @@ class Shape:
     # ---- geometry ----------------------------------------------------
     def _sp_pr(self) -> ET.Element | None:
         name = "grpSpPr" if self._el.tag == f"{XDR}grpSp" else "spPr"
-        return self._el.find(f"{XDR}{name}")
+        return child_of(self._el, f"{XDR}{name}")
 
     def _xfrm(self) -> ET.Element | None:
         if self._el.tag in (f"{XDR}graphicFrame", f"{XDR}contentPart"):
-            return self._el.find(f"{XDR}xfrm")
-        pr = self._sp_pr()
-        return None if pr is None else pr.find(f"{A}xfrm")
+            return child_of(self._el, f"{XDR}xfrm")
+        return child_of(self._sp_pr(), f"{A}xfrm")
 
     @property
     def geometry(self) -> str | None:
@@ -363,14 +430,81 @@ class Shape:
         ``None`` for a custom outline or an object without one.
         """
         pr = self._sp_pr()
-        geom = None if pr is None else pr.find(f"{A}prstGeom")
+        geom = child_of(pr, f"{A}prstGeom")
         return None if geom is None else geom.get("prst")
 
     @property
     def rotation(self) -> float:
-        """float: Clockwise rotation in degrees."""
+        """float: Clockwise rotation in degrees.
+
+        Charts and other graphic frames cannot be rotated (``ValueError``). A
+        shape turned on its side near the top or left edge of the sheet is moved
+        so that it stays on the sheet.
+        """
         xfrm = self._xfrm()
         return 0.0 if xfrm is None else _int(xfrm.get("rot")) / 60000
+
+    @rotation.setter
+    def rotation(self, value: float) -> None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError(f"rotation must be a finite number, not {value!r}")
+        self._check_present()
+        pr = self._sp_pr()
+        if pr is None:
+            raise ValueError(f"a {self.kind.value} cannot be rotated")
+        rot = round(value % 360 * 60000) % 21600000
+        before = self._sideways()
+        after = 45 <= rot / 60000 % 180 < 135
+        xfrm = self._own_xfrm()
+        if self._parent is None and after != before:
+            # Excel anchors a shape that lies on its side by the rectangle it
+            # covers.  Start from the anchor: the stored one may be outdated.
+            sheet = self._drawing.sheet
+            rect = _turned(sheet._anchor_bounds(self.anchor))
+            rect = ShapeBounds(max(0.0, rect.left), max(0.0, rect.top), rect.width, rect.height)
+            self._write_rect(xfrm, _turned(rect) if after else rect)
+            self._write_anchor(sheet._anchor_at(rect, self.anchor))
+        if rot:
+            xfrm.set("rot", str(rot))
+        else:
+            xfrm.attrib.pop("rot", None)
+
+    def _sideways(self) -> bool:
+        return 45 <= self.rotation % 180 < 135
+
+    def _own_xfrm(self) -> ET.Element:
+        """The shape's own ``xfrm``, created from the anchor if need be."""
+        pr = self._sp_pr()
+        assert pr is not None
+        flatten(pr)
+        bounds = self.bounds  # may follow openpyxl and write the rectangle
+        xfrm = self._xfrm()
+        if xfrm is not None:
+            flatten(xfrm)
+        own = self._own_rect()
+        if xfrm is None:
+            xfrm = ET.Element(f"{A}xfrm")
+            pr.insert(0, xfrm)
+        if self._parent is None and (own is None or own == ShapeBounds(0, 0, 0, 0)):
+            self._write_rect(xfrm, bounds)
+        return xfrm
+
+    def _write_rect(self, xfrm: ET.Element, b: ShapeBounds) -> None:
+        old = self._own_rect() or b
+        b = ShapeBounds(*(clamp_points(v) for v in (b.left, b.top, b.width, b.height)))
+        for name, attrs in (("off", {"x": emu(b.left), "y": emu(b.top)}),
+                            ("ext", {"cx": emu(b.width), "cy": emu(b.height)})):
+            el = xfrm.find(f"{A}{name}")
+            if el is None:
+                el = ET.Element(f"{A}{name}")
+                xfrm.insert(0 if name == "off" else 1, el)
+            el.attrib.update(attrs)
+        if self._el.tag == f"{XDR}grpSp":
+            # without these, members use the group's own coordinates
+            for i, (name, attrs) in enumerate((("chOff", {"x": emu(old.left), "y": emu(old.top)}),
+                                               ("chExt", {"cx": emu(old.width), "cy": emu(old.height)}))):
+                if xfrm.find(f"{A}{name}") is None:
+                    xfrm.insert(2 + i, ET.Element(f"{A}{name}", attrs))
 
     @property
     def flip_horizontal(self) -> bool:
@@ -388,27 +522,64 @@ class Shape:
     def anchor(self) -> ShapeAnchor:
         """ShapeAnchor: How the shape is attached to the sheet.
 
-        Members of a group report the anchor of the outermost group.
+        Members of a group report the anchor of the outermost group, and cannot
+        be assigned one. A range such as ``"B2:D5"`` or a
+        :class:`CellRange` may also be assigned.
         """
+        self._sync()
         el = self._anchor_el
-        ext = el.find(f"{XDR}ext")
+        ext = child_of(el, f"{XDR}ext")
         if el.tag == f"{XDR}absoluteAnchor":
-            pos = el.find(f"{XDR}pos")
+            pos = child_of(el, f"{XDR}pos")
             return AbsoluteAnchor(_points(pos, "x"), _points(pos, "y"), _size(ext, "cx"), _size(ext, "cy"))
-        start = _read_point(el.find(f"{XDR}from"))
+        start = _read_point(child_of(el, f"{XDR}from"))
         if el.tag == f"{XDR}oneCellAnchor":
             return OneCellAnchor(start, _size(ext, "cx"), _size(ext, "cy"))
         try:
             placement = Placement(el.get("editAs", "twoCell"))
         except ValueError:
             placement = Placement.MOVE_AND_SIZE
-        return TwoCellAnchor(start, _read_point(el.find(f"{XDR}to")), placement)
+        return TwoCellAnchor(start, _read_point(child_of(el, f"{XDR}to")), placement)
+
+    @anchor.setter
+    def anchor(self, value: ShapeAnchor | CellRange | str) -> None:
+        if self._parent is not None:
+            raise ValueError("a member of a group has no anchor of its own")
+        self._check_present()
+        sheet = self._drawing.sheet
+        anchor = sheet._make_anchor(value)
+        if self._sp_pr() is not None:
+            rect = sheet._anchor_bounds(anchor)
+            rect = _turned(rect) if self._sideways() else rect
+            if any(clamp_points(v) != v for v in (rect.left, rect.top, rect.width, rect.height)):
+                raise ValueError(f"the rectangle of {anchor!r} is out of range")
+            self._write_rect(self._own_xfrm(), rect)
+        self._write_anchor(anchor)
+
+    def _sync(self) -> None:
+        """Follow a picture or chart that was moved through openpyxl."""
+        obj = self._drawing.objects.get(id(self._anchor_el))
+        if obj is None or not self._drawing._present(self._anchor_el, self._drawing.sheet._ws):
+            return
+        moved = self._drawing.sheet._openpyxl_anchor(obj)
+        known = self._drawing.positions.get(id(self._anchor_el))
+        if moved == known:
+            return
+        self._drawing.positions[id(self._anchor_el)] = moved
+        write_anchor(self._anchor_el, moved)
+        if self._sp_pr() is not None:
+            rect = self._drawing.sheet._anchor_bounds(moved)
+            self._write_rect(self._own_xfrm(), _turned(rect) if self._sideways() else rect)
+
+    def _write_anchor(self, anchor: ShapeAnchor) -> None:
+        write_anchor(self._anchor_el, anchor)
+        self._drawing.sheet._sync_anchor(self._anchor_el)
 
     def _own_rect(self) -> ShapeBounds | None:
         xfrm = self._xfrm()
         if xfrm is None:
             return None
-        off, ext = xfrm.find(f"{A}off"), xfrm.find(f"{A}ext")
+        off, ext = child_of(xfrm, f"{A}off"), child_of(xfrm, f"{A}ext")
         if off is None or ext is None:
             return None
         return ShapeBounds(_points(off, "x"), _points(off, "y"), _size(ext, "cx"), _size(ext, "cy"))
@@ -419,8 +590,8 @@ class Shape:
         if outer is None:
             return (1.0, 1.0, 0.0, 0.0)
         xfrm = self._xfrm()
-        off = None if xfrm is None else xfrm.find(f"{A}chOff")
-        ext = None if xfrm is None else xfrm.find(f"{A}chExt")
+        off = child_of(xfrm, f"{A}chOff")
+        ext = child_of(xfrm, f"{A}chExt")
         if off is None or ext is None:
             return (1.0, 1.0, 0.0, 0.0)
         w, h = _size(ext, "cx"), _size(ext, "cy")
@@ -458,6 +629,7 @@ class Shape:
         saves. If none is stored, and for charts, it is worked out from :attr:`anchor`, where
         column widths are approximate because they depend on the default font.
         """
+        self._sync()
         own = self._own_rect()
         if self._parent is not None:
             if own is None:
@@ -480,7 +652,8 @@ class Shape:
         """ShapeFill: Background, including one set by the shape's style.
 
         A solid fill has a ``color``. Gradient, picture and pattern fills only
-        report their kind.
+        report their kind, and cannot be assigned. The fill of a group only
+        shows in members that take their fill from the group.
         """
         pr = self._sp_pr()
         el = find_fill(pr)
@@ -491,33 +664,91 @@ class Shape:
             return ShapeFill() if self._parent is None else self._parent.fill
         return read_fill(el, theme.colors)
 
+    @fill.setter
+    def fill(self, value: ShapeFill) -> None:
+        el = fill_element(value)
+        set_fill(self._changeable_props("fill"), el, ("xfrm", "custGeom", "prstGeom"))
+
+    def _changeable_props(self, what: str) -> ET.Element:
+        self._check_present()
+        pr = self._sp_pr()
+        if pr is None:
+            raise ValueError(f"the {what} of a {self.kind.value} cannot be changed")
+        flatten(pr)
+        return pr
+
     @property
     def line(self) -> ShapeLine:
-        """ShapeLine: Outline, or the stroke of a connector."""
+        """ShapeLine: Outline, or the stroke of a connector.
+
+        Assigning keeps settings this class does not model, such as arrow heads.
+        """
         pr = self._sp_pr()
-        ln = None if pr is None else pr.find(f"{A}ln")
+        ln = child_of(pr, f"{A}ln")
         return self._theme().line(ln, self._el.find(f"{XDR}style"))
+
+    @line.setter
+    def line(self, value: ShapeLine) -> None:
+        if self.kind is ShapeKind.GROUP:
+            raise ValueError("a group has no line")
+        set_line(self._changeable_props("line"), value)
 
     def _theme(self) -> ThemeStyles:
         return self._drawing.sheet._theme_styles()
 
     # ---- text --------------------------------------------------------
     def _tx_body(self) -> ET.Element | None:
-        return self._el.find(f"{XDR}txBody")
+        return child_of(self._el, f"{XDR}txBody")
 
     @property
     def text(self) -> str:
-        """str: The shape's text; paragraphs are separated by ``"\\n"``."""
+        """str: The shape's text; paragraphs are separated by ``"\\n"``.
+
+        Assigning keeps the formatting of the first run and paragraph, and
+        removes :attr:`text_link`. Only shapes and text boxes have text.
+        """
         return "\n".join(p.text for p in self.paragraphs)
+
+    @text.setter
+    def text(self, value: str) -> None:
+        body = self._tx_body()
+        like = child_of(body, f"{A}p")
+        self._set_paragraphs(plain_paragraphs(value, like))
+
+    def _set_paragraphs(self, items: list[ET.Element]) -> None:
+        if self._el.tag != f"{XDR}sp":
+            raise ValueError(f"a {self.kind.value} has no text")
+        self._check_present()
+        flatten(self._el)
+        body = self._tx_body()
+        if body is None:
+            body = ET.SubElement(self._el, f"{XDR}txBody")
+            ET.SubElement(body, f"{A}bodyPr")
+            ET.SubElement(body, f"{A}lstStyle")
+        flatten(body)
+        for el in list(body):
+            if el.tag not in (f"{A}bodyPr", f"{A}lstStyle"):
+                body.remove(el)
+        body.extend(items or [ET.Element(f"{A}p")])
+        if self._el.get("textlink"):
+            self._el.set("textlink", "")  # or Excel would put the cell's text back
 
     @property
     def paragraphs(self) -> tuple[TextParagraph, ...]:
-        """tuple[TextParagraph, ...]: The text with its formatting."""
+        """tuple[TextParagraph, ...]: The text with its formatting.
+
+        Assigning replaces the formatting of all runs and paragraphs, and
+        removes :attr:`text_link`.
+        """
         body = self._tx_body()
         if body is None:
             return ()
         colors = self._theme().colors
-        return tuple(_read_paragraph(p, colors) for p in body.findall(f"{A}p"))
+        return tuple(_read_paragraph(p, colors) for p in children(body) if p.tag == f"{A}p")
+
+    @paragraphs.setter
+    def paragraphs(self, value: Iterable[TextParagraph]) -> None:
+        self._set_paragraphs([paragraph(p) for p in value])
 
     @property
     def text_link(self) -> str | None:
@@ -525,14 +756,19 @@ class Shape:
         return self._el.get("textlink") or None
 
 
+def _turned(b: ShapeBounds) -> ShapeBounds:
+    """The rectangle turned by a right angle around its center."""
+    return ShapeBounds(b.left + (b.width - b.height) / 2, b.top + (b.height - b.width) / 2, b.height, b.width)
+
+
 def _read_point(el: ET.Element | None) -> AnchorPoint:
     def get(name: str) -> int:
-        child = None if el is None else el.find(f"{XDR}{name}")
+        child = child_of(el, f"{XDR}{name}")
         return _int(None if child is None else (child.text or "").strip())
 
     return AnchorPoint(
         min(MAX_ROW, max(0, get("row")) + 1), min(MAX_COLUMN, max(0, get("col")) + 1),
-        get("rowOff") / EMU, get("colOff") / EMU,
+        _emu_points(get("rowOff")), _emu_points(get("colOff")),
     )
 
 

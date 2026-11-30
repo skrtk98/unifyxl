@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable, Iterator
 
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
@@ -98,3 +99,44 @@ def serialize(root: ET.Element, prefixes: dict[str, str]) -> bytes:
 
     write(root, "".join(f' xmlns:{p}="{_escape_attr(u)}"' for u, p in names.items()))
     return "".join(out).encode()
+
+
+# ---- mc:AlternateContent ----------------------------------------------------
+_KNOWN = (
+    _MC,
+    "{http://schemas.openxmlformats.org/drawingml/2006/main}",
+    "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}",
+)
+
+
+def branch(el: ET.Element) -> ET.Element | None:
+    """The alternative of an ``mc:AlternateContent`` to read: the first one
+    made of elements we know, else the fallback."""
+    options = [*el.findall(f"{_MC}Choice"), *el.findall(f"{_MC}Fallback")]
+    for option in options:
+        if len(option) and all(c.tag.startswith(_KNOWN) for c in option):
+            return option
+    return options[-1] if options else None
+
+
+def children(el: Iterable[ET.Element]) -> Iterator[ET.Element]:
+    """Child elements, looking through ``mc:AlternateContent``."""
+    for child in el:
+        if child.tag == f"{_MC}AlternateContent":
+            option = branch(child)
+            if option is not None:
+                yield from children(option)
+        else:
+            yield child
+
+
+def child_of(el: ET.Element | None, tag: str) -> ET.Element | None:
+    """Like ``el.find(tag)``, looking through ``mc:AlternateContent``."""
+    return None if el is None else next((c for c in children(el) if c.tag == tag), None)
+
+
+def flatten(el: ET.Element) -> None:
+    """Replace the alternatives among the children by the one that is read."""
+    found = list(children(el))
+    if len(found) != len(el) or any(a is not b for a, b in zip(found, el, strict=False)):
+        el[:] = found

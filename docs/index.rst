@@ -18,8 +18,8 @@ values:
 - Merged cells, including the formatting of every cell in the range
 - Column widths, row heights, freeze panes
 - Theme colors (kept as theme references in xlsx)
-- Shapes: read their position, fill, outline and text, and keep them when
-  saving (xlsx)
+- Shapes: read, edit, add and remove them, including position, fill, outline
+  and text (xlsx)
 
 Installation
 ------------

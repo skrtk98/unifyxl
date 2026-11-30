@@ -34,6 +34,7 @@ from openpyxl.xml.functions import fromstring, tostring
 
 from . import _xmlio
 from ._drawing import ANCHOR_TAGS, C_URI, XDR, A, Drawing, Package, R, prune
+from ._shapexml import free_id
 
 if TYPE_CHECKING:
     from ._xlsx import XlsxWorkbook
@@ -111,15 +112,96 @@ def load(data: bytes, data_only: bool, keep_vba: bool, sheets: dict[str, str]) -
     return owb, drawings
 
 
-def _snapshot(obj: Any) -> bytes | None:
+def _snapshot(obj: Any) -> ET.Element | None:
     """The picture properties openpyxl holds, but for the relationship id."""
     pic = getattr(getattr(obj, "anchor", None), "pic", None)
     if pic is None:
         return None
-    tree = ET.fromstring(tostring(pic.to_tree()))
+    root = SpreadsheetDrawing().to_tree()
+    root.set("xmlns", XDR[1:-1])
+    root.append(pic.to_tree())
+    tree = ET.fromstring(tostring(root))[0]
     for el in tree.iter(f"{A}blip"):
         el.attrib.pop(f"{R}embed", None)
-    return ET.tostring(tree)
+    _fix_namespaces(tree)
+    return tree
+
+
+def _fix_namespaces(root: ET.Element) -> None:
+    """openpyxl writes some DrawingML elements in the spreadsheet namespace."""
+    for parent in root.iter():
+        if parent.tag in [XDR + n for n in ("spPr", "blipFill", "cNvPr", "cNvPicPr")]:
+            for el in parent.iter():
+                if el is not parent and el.tag.startswith(XDR):
+                    el.tag = A + el.tag.removeprefix(XDR)
+
+
+def _same(a: ET.Element, b: ET.Element) -> bool:
+    return ET.tostring(a) == ET.tostring(b)
+
+
+# Elements of a picture whose content is merged; others are replaced as a whole.
+_MERGED = {XDR + n for n in ("pic", "nvPicPr", "cNvPr", "cNvPicPr", "blipFill", "spPr")} | {A + "blip", A + "xfrm"}
+# Elements that cannot stand next to each other.
+_EXCLUSIVE = [
+    {A + n for n in ("noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill")},
+    {A + n for n in ("prstGeom", "custGeom")},
+    {A + n for n in ("effectLst", "effectDag")},
+    {A + n for n in ("tile", "stretch")},
+]
+
+
+# The order the schema requires of the children of merged elements.
+_ORDER = {
+    XDR + "pic": "nvPicPr blipFill spPr style",
+    XDR + "nvPicPr": "cNvPr cNvPicPr",
+    XDR + "cNvPr": "hlinkClick hlinkHover extLst",
+    XDR + "cNvPicPr": "picLocks extLst",
+    XDR + "blipFill": "blip srcRect tile stretch",
+    XDR + "spPr": "xfrm custGeom prstGeom noFill solidFill gradFill blipFill pattFill grpFill ln "
+                  "effectLst effectDag scene3d sp3d extLst",
+    A + "xfrm": "off ext chOff chExt",
+}
+
+
+def _position(parent: ET.Element, tag: str) -> int:
+    """Where to insert a child so that the order stays valid."""
+    order = _ORDER.get(parent.tag, "").split()
+
+    def rank(t: str) -> int:
+        name = t.rpartition("}")[2]
+        # the children of a blip are effects in any order, then extLst
+        return order.index(name) if name in order else 1000 if name == "extLst" else 0
+
+    return max((i + 1 for i, c in enumerate(parent) if rank(c.tag) <= rank(tag)), default=0)
+
+
+def _apply_changes(base: ET.Element, new: ET.Element, target: ET.Element) -> None:
+    """Make the changes between ``base`` and ``new`` to ``target``."""
+    for key in base.attrib.keys() | new.attrib.keys():
+        if base.get(key) != new.get(key):
+            if key in new.attrib:
+                target.set(key, new.attrib[key])
+            else:
+                target.attrib.pop(key, None)
+    _xmlio.flatten(target)
+    tags = list(dict.fromkeys(c.tag for c in (*base, *new)))
+    for tag in tags:
+        was, now, mine = (e.findall(tag) for e in (base, new, target))
+        if len(was) == len(now) and all(_same(a, b) for a, b in zip(was, now, strict=True)):
+            continue
+        if tag in _MERGED and len(was) == len(now) == len(mine) == 1:
+            _apply_changes(was[0], now[0], mine[0])
+            continue
+        rivals = {tag}.union(*(group for group in _EXCLUSIVE if tag in group))
+        old = [c for c in target if c.tag in rivals]
+        if old:
+            index = list(target).index(old[0])
+        else:
+            index = _position(target, tag)
+        for c in old:
+            target.remove(c)
+        target[index:index] = [copy.deepcopy(c) for c in now]
 
 
 def vml_controls(package: Package, sheet_part: str) -> int:
@@ -130,6 +212,18 @@ def vml_controls(package: Package, sheet_part: str) -> int:
             types = re.findall(rb"<[\w]*:?ClientData\b[^>]*\bObjectType\s*=\s*[\"']([^\"']+)", package.read(rel.target))
             n += sum(t != b"Note" for t in types)
     return n
+
+
+def move(obj: Any, el: ET.Element) -> None:
+    """Give openpyxl's chart or image the position of an anchor element."""
+    bare = ET.Element(el.tag, el.attrib)
+    bare.extend(c for c in el if c.tag in [XDR + n for n in ("from", "to", "pos", "ext", "clientData")])
+    root = ET.Element(f"{XDR}wsDr")
+    root.append(bare)
+    drawing = SpreadsheetDrawing.from_tree(fromstring(ET.tostring(root)))
+    (anchor,) = [*drawing.absoluteAnchor, *drawing.oneCellAnchor, *drawing.twoCellAnchor]
+    anchor.pic = getattr(obj.anchor, "pic", None)
+    obj.anchor = anchor
 
 
 # ---------------------------------------------------------------- save
@@ -167,7 +261,18 @@ class Writer(ExcelWriter):
         super().__init__(wb._wb, archive)
         self._sources = {id(ws._ws): ws._drawing for ws in wb._sheets.values() if ws._drawing is not None}
         self._copied: dict[tuple[int, str], str] = {}
+        self._taken_over: list[tuple[Drawing, ET.Element, ET.Element, ET.Element]] = []
         self.manifest._write = self._write_manifest
+
+    def save(self) -> None:
+        super().save()
+        # Take over what was changed through openpyxl, so that only later
+        # changes count at the next save.  Not before this one has succeeded.
+        for source, anchor, base, now in self._taken_over:
+            pic = anchor.find(f"{XDR}pic")
+            if pic is not None:
+                _apply_changes(base, now, pic)
+                source.snapshots[id(anchor)] = now
 
     def write_worksheet(self, ws: Any) -> None:
         source = self._sources.get(id(ws))
@@ -203,17 +308,28 @@ class Writer(ExcelWriter):
         # openpyxl closes the stream of an image when writing it, so that a
         # workbook with pictures could only be saved once.
         streams = [(img, img.ref.getvalue()) for img in self._images if isinstance(img.ref, io.BytesIO)]
-        super()._write_images()
-        for img, data in streams:
-            img.ref = io.BytesIO(data)
+        try:
+            super()._write_images()
+        finally:
+            for img, data in streams:
+                img.ref = io.BytesIO(data)
 
     def _merge(self, drawing: _MergedDrawing) -> None:
         source = drawing.source
         # openpyxl's anchors get a picture as they are written: look before that
         current = {id(o): _snapshot(o) for o in (*drawing.charts, *drawing.images)}
-        emitted = ET.fromstring(tostring(drawing._write()))
+        anchors = [(a, a.pic, a.graphicFrame) for o in (*drawing.charts, *drawing.images)
+                   if hasattr(a := o.anchor, "pic")]
+        try:
+            emitted = ET.fromstring(tostring(drawing._write()))
+        finally:
+            # what it added must not look like an edit at the next save
+            for anchor, picture, frame in anchors:
+                anchor.pic, anchor.graphicFrame = picture, frame
+        _fix_namespaces(emitted)
         objects = [*drawing.charts, *drawing.images]
-        relations = source.package.relations(source.part)
+        package = source.package
+        relations = [] if package is None else package.relations(source.part)
         used_ids = {r.id for r in relations}
         rids: dict[int, str] = {}
         rels: list[tuple[str, str, str, bool]] = []
@@ -238,10 +354,13 @@ class Writer(ExcelWriter):
             if obj is not None:
                 found = written.pop(id(obj), None)
                 if found is not None:
-                    if current[id(obj)] in (None, source.snapshots.get(id(child))):
-                        root.append(_restore(child, found[0]))
-                    else:  # edited through openpyxl
-                        root.append(found[0])
+                    base, now = source.snapshots.get(id(child)), current[id(obj)]
+                    copied = copy.deepcopy(child)
+                    pic = copied.find(f"{XDR}pic")
+                    if pic is not None and base is not None and now is not None and not _same(base, now):
+                        _apply_changes(base, now, pic)
+                        self._taken_over.append((source, child, base, now))
+                    root.append(_restore(copied, found[0]))
             else:
                 kept, _ = prune(child)
                 if kept is not None:
@@ -249,7 +368,7 @@ class Writer(ExcelWriter):
         ids = {int(v) for el in root.iter(f"{XDR}cNvPr") if (v := el.get("id", "")).isdecimal()}
         for anchor, _ in sorted(written.values(), key=lambda item: item[1]):
             for el in anchor.iter(f"{XDR}cNvPr"):
-                new = max(ids, default=1) + 1
+                new = free_id(ids)
                 ids.add(new)
                 el.set("id", str(new))
             root.append(anchor)
@@ -258,7 +377,8 @@ class Writer(ExcelWriter):
         diagrams = any(el.tag.endswith("/diagram}relIds") for el in root.iter())
         for rel in relations:
             if rel.id in refs or (diagrams and rel.type == _DIAGRAM_DRAWING):
-                target = rel.target if rel.external else self._copy(source.package, rel.target)
+                assert package is not None
+                target = rel.target if rel.external else self._copy(package, rel.target)
                 rels.append((rel.id, rel.type, target, rel.external))
         self._archive.writestr(drawing.path[1:], _xmlio.serialize(root, source.prefixes))
         if rels:
@@ -326,8 +446,7 @@ def _restore(original: ET.Element, emitted: ET.Element) -> ET.Element:
         old, new = original.find(tag), emitted.find(tag)
         if old is not None and new is not None:
             ref = _reference(emitted)
-            el = copy.deepcopy(old)
-            emitted[list(emitted).index(new)] = el
+            emitted[list(emitted).index(new)] = old
             target = _reference(emitted)
             if ref is not None and target is not None:
                 target[0].set(target[1], ref[0].get(ref[1], ""))

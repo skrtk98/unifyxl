@@ -25,7 +25,7 @@ formatting intact. Unlike pandas, it reads and writes more than values:
 - Merged cells, including the formatting of every cell in the range
 - Column widths, row heights, freeze panes
 - Theme colors (kept as theme references in xlsx)
-- Shapes (xlsx): read their position, fill, outline and text, and keep them when saving
+- Shapes (xlsx): read, edit, add and remove them, including position, fill, outline and text
 
 ## Installation
 
@@ -91,6 +91,17 @@ for shape in ws.shapes:                       # text boxes, connectors, groups, 
     shape.fill.kind, shape.fill.color         # FillKind.SOLID, Color (theme styles are resolved)
     shape.line.width, shape.line.fill.color   # outline
     shape.shapes                              # members of a group
+
+# Add, edit and remove
+from unifyxl import LineDash, ShapeFill, ShapeLine
+
+box = ws.add_shape("B2:D5", "roundRect", text="Hello")   # also add_text_box(), add_connector()
+box.fill = ShapeFill.solid(wb.theme_color(ThemeColor.ACCENT2, tint=0.4))
+box.line = ShapeLine(ShapeFill.solid("FF0000"), width=2, dash=LineDash.DASH)
+box.text = "First line\nSecond line"          # keeps the formatting of the first run
+box.anchor = "F2:H5"
+box.rotation = 15
+ws.remove_shape(box)
 ```
 
 Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbook("xls")`.
@@ -131,9 +142,10 @@ Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbo
 - Theme colors in the `srgbClr`, `sysClr`, `scrgbClr` and `hslClr` notations are read. Colors in other notations such as `prstClr`, and colors with color transform child elements such as `lumMod`, are treated as the default theme color, with a warning.
 - If you load and save an xlsx whose theme references images (texture fills, etc.), the images are not saved and only the references remain in the theme XML, because openpyxl writes back only the theme XML it loaded. When converting formats, a theme XML that references other parts (has attributes such as `r:embed`) is not carried over; only its color definitions are.
 
-- Shapes are read-only for now, but kept when you save as xlsx, with their z-order and the parts they refer to (pictures, SmartArt data, etc.). Pictures and charts that openpyxl could load are written from openpyxl's objects; a picture keeps its other settings (crop, name, hyperlink, etc.) from the file. Pictures that openpyxl cannot load (e.g. without Pillow) are kept as they are.
+- Shapes are kept when you save as xlsx, with their z-order and the parts they refer to (pictures, SmartArt data, etc.). Pictures and charts that openpyxl could load are written from openpyxl's objects; a picture keeps its other settings (crop, name, hyperlink, etc.) from the file. Pictures that openpyxl cannot load (e.g. without Pillow) are kept as they are.
 - Form controls, OLE objects, slicers and timelines are not kept, because openpyxl drops the data they depend on. Converting to another format, or with `convert()`, drops all shapes. In both cases unifyxl issues a `ShapeLossWarning` before writing.
 - Saving through `wb.openpyxl_workbook.save()` bypasses this and drops the shapes. References to sheets inside shapes (such as a linked cell) are not updated when a sheet is renamed. Shapes on chart sheets are not kept, and no warning is issued for them.
+- Only solid fills (or none) can be assigned. Assigning `paragraphs` replaces all run formatting, and assigning text removes the link to a cell. Connectors are not attached to other shapes, and pictures and charts are added through openpyxl. Charts allow only their name, alternative text, visibility and position to be changed. If the same part of a picture (such as its fill) is changed both here and through openpyxl since loading or the last save, the change made through openpyxl is saved. If a shape in the file has alternative versions for older applications (`mc:AlternateContent`), only the version that is read is edited.
 - `shape.bounds` is the rectangle stored in the file. If there is none, and always for charts, it is computed from the anchor, with approximate column widths. Gradient, picture and pattern fills report only their kind.
 
 ### xls (xlrd + xlwt)

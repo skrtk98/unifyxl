@@ -6,6 +6,7 @@ round trip keeps as much of the original file as openpyxl itself does.
 
 from __future__ import annotations
 
+import bisect
 import colorsys
 import copy
 import datetime
@@ -21,6 +22,8 @@ from typing import IO, Any
 import openpyxl
 from openpyxl.cell.cell import Cell as OCell
 from openpyxl.cell.cell import MergedCell
+from openpyxl.drawing.geometry import PresetGeometry2D
+from openpyxl.drawing.spreadsheet_drawing import _check_anchor
 from openpyxl.styles import Alignment as OAlignment
 from openpyxl.styles import Border as OBorder
 from openpyxl.styles import Color as OColor
@@ -33,14 +36,19 @@ from openpyxl.utils.cell import coordinate_to_tuple
 
 from . import _xlsxio
 from ._base import CellValue, Workbook, Worksheet
-from ._dmlcolor import ThemeStyles
+from ._dmlcolor import EMU, ThemeStyles
 from ._drawing import Drawing, Package, Shape
 from .shapes import (
     AbsoluteAnchor,
     AnchorPoint,
     OneCellAnchor,
+    Placement,
     ShapeAnchor,
     ShapeBounds,
+    ShapeFill,
+    ShapeLine,
+    TwoCellAnchor,
+    clamp_points,
 )
 from .styles import (
     DEFAULT_THEME_COLORS,
@@ -54,7 +62,7 @@ from .styles import (
     Side,
     apply_tint,
 )
-from .utils import CellRange, check_row, column_index
+from .utils import MAX_COLUMN, MAX_ROW, CellRange, check_row, column_index
 
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _DEFAULT_THEME = list(DEFAULT_THEME_COLORS)
@@ -459,6 +467,118 @@ class XlsxWorksheet(Worksheet):
     def shapes(self) -> tuple[Shape, ...]:
         return () if self._drawing is None else self._drawing.shapes()
 
+    def add_shape(
+        self, anchor: ShapeAnchor | CellRange | str, geometry: str = "rect", *, text: str = "",
+        fill: ShapeFill | None = None, line: ShapeLine | None = None, name: str | None = None,
+    ) -> Shape:
+        return self._add("sp", "Shape", anchor, geometry, text, fill, line, name)
+
+    def add_text_box(
+        self, anchor: ShapeAnchor | CellRange | str, text: str = "", *,
+        fill: ShapeFill | None = None, line: ShapeLine | None = None, name: str | None = None,
+    ) -> Shape:
+        return self._add("textBox", "TextBox", anchor, "rect", text, fill, line, name)
+
+    def add_connector(
+        self, anchor: ShapeAnchor | CellRange | str, geometry: str = "line", *,
+        flip_horizontal: bool = False, flip_vertical: bool = False,
+        line: ShapeLine | None = None, name: str | None = None,
+    ) -> Shape:
+        shape = self._add("cxnSp", "Connector", anchor, geometry, "", None, line, name)
+        for key, value in (("flipH", flip_horizontal), ("flipV", flip_vertical)):
+            if value:
+                shape._own_xfrm().set(key, "1")
+        return shape
+
+    def _add(self, kind: str, label: str, anchor: ShapeAnchor | CellRange | str, geometry: str, text: str,
+             fill: ShapeFill | None, line: ShapeLine | None, name: str | None) -> Shape:
+        if geometry not in PresetGeometry2D.prst.values or geometry is None:
+            raise ValueError(f"unknown geometry: {geometry!r}")
+        drawing = self._drawing
+        if drawing is None:
+            drawing = Drawing()
+            drawing.sheet = self
+        shape = drawing.add(kind, geometry, name, label)
+        drawing.root.append(shape._anchor_el)
+        try:
+            shape.anchor = anchor
+            if text:
+                shape.text = text
+            if fill is not None:
+                shape.fill = fill
+            if line is not None:
+                shape.line = line
+        except BaseException:
+            drawing.root.remove(shape._anchor_el)
+            raise
+        self._drawing = drawing
+        return shape
+
+    def remove_shape(self, shape: Shape) -> None:
+        drawing = self._drawing
+        if drawing is None or shape._drawing is not drawing:
+            raise ValueError(f"{shape!r} is not on this sheet")
+        drawing.remove(shape)
+        if shape.parent is None:
+            obj = drawing.objects.pop(id(shape._anchor_el), None)
+            if obj is None:
+                return
+            for items in (self._ws._charts, self._ws._images):
+                items[:] = [o for o in items if o is not obj]
+
+    def _make_anchor(self, value: ShapeAnchor | CellRange | str) -> ShapeAnchor:
+        if isinstance(value, (TwoCellAnchor, OneCellAnchor, AbsoluteAnchor)):
+            return value
+        if isinstance(value, str):
+            value = CellRange.parse(value)
+        if not isinstance(value, CellRange):
+            raise TypeError(f"not a shape anchor: {value!r}")
+        row, col, row_off, col_off = value.max_row + 1, value.max_col + 1, 0.0, 0.0
+        if row > MAX_ROW:
+            row, row_off = MAX_ROW, self._top(MAX_ROW + 1) - self._top(MAX_ROW)
+        if col > MAX_COLUMN:
+            col, col_off = MAX_COLUMN, self._left(MAX_COLUMN + 1) - self._left(MAX_COLUMN)
+        return TwoCellAnchor(AnchorPoint(value.min_row, value.min_col), AnchorPoint(row, col, row_off, col_off))
+
+    def _point_at(self, x: float, y: float) -> AnchorPoint:
+        x, y = max(0.0, x), max(0.0, y)
+        col = bisect.bisect_right(range(1, MAX_COLUMN + 1), x, key=self._left) or 1
+        row = bisect.bisect_right(range(1, MAX_ROW + 1), y, key=self._top) or 1
+        return AnchorPoint(row, col, y - self._top(row), x - self._left(col))
+
+    def _anchor_at(self, b: ShapeBounds, like: ShapeAnchor) -> ShapeAnchor:
+        """An anchor of the same type as ``like`` covering a rectangle."""
+        if isinstance(like, AbsoluteAnchor):
+            return AbsoluteAnchor(b.left, b.top, b.width, b.height)
+        start = self._point_at(b.left, b.top)
+        if isinstance(like, OneCellAnchor):
+            return OneCellAnchor(start, b.width, b.height)
+        return TwoCellAnchor(start, self._point_at(b.left + b.width, b.top + b.height), like.placement)
+
+    def _sync_anchor(self, el: ET.Element) -> None:
+        """Move openpyxl's picture or chart along with its anchor element."""
+        obj = None if self._drawing is None else self._drawing.objects.get(id(el))
+        if obj is not None and self._drawing is not None:
+            _xlsxio.move(obj, el)
+            self._drawing.positions[id(el)] = self._openpyxl_anchor(obj)
+
+    def _openpyxl_anchor(self, obj: Any) -> ShapeAnchor:
+        """Where openpyxl has a picture or chart."""
+        a = _check_anchor(obj)
+
+        def pt(emu: int) -> float:
+            return clamp_points(emu / EMU)
+
+        def point(m: Any) -> AnchorPoint:
+            return AnchorPoint(min(MAX_ROW, max(0, m.row) + 1), min(MAX_COLUMN, max(0, m.col) + 1),
+                               pt(m.rowOff or 0), pt(m.colOff or 0))
+
+        if hasattr(a, "pos"):
+            return AbsoluteAnchor(pt(a.pos.x), pt(a.pos.y), pt(max(0, a.ext.cx)), pt(max(0, a.ext.cy)))
+        if hasattr(a, "to"):
+            return TwoCellAnchor(point(a._from), point(a.to), Placement(a.editAs or "twoCell"))
+        return OneCellAnchor(point(a._from), pt(max(0, a.ext.cx)), pt(max(0, a.ext.cy)))
+
     def _lost_shapes(self, converting: bool) -> int:
         if converting:
             ours = 0 if self._drawing is None else self._drawing.unmodeled()
@@ -592,7 +712,8 @@ class XlsxWorkbook(Workbook):
             if drawing is not None:
                 ws = wb._wrap(ows)
                 ws._drawing, drawing.sheet = drawing, ws
-                ws._widthless = _widthless_columns(drawing.package, parts[ows.title])
+                drawing.positions = {k: ws._openpyxl_anchor(o) for k, o in drawing.objects.items()}
+                ws._widthless = _widthless_columns(package, parts[ows.title])
         return wb
 
     @property

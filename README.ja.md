@@ -21,7 +21,7 @@ C3           塗りなし、罫線 下だけ     黄色、罫線 左右上下
 - セル結合（結合範囲の各セルの書式も含む）
 - 列幅、行の高さ、ウィンドウ枠の固定
 - テーマ色（xlsx ではテーマ参照のまま保持）
-- 図形（xlsx のみ）: 位置、塗りつぶし、枠線、テキストの読み取りと、保存時の保持
+- 図形（xlsx のみ）: 位置、塗りつぶし、枠線、テキストの読み取りと編集、図形の追加と削除
 
 ## インストール
 
@@ -87,6 +87,17 @@ for shape in ws.shapes:                       # テキストボックス、コ�
     shape.fill.kind, shape.fill.color         # FillKind.SOLID、Color（テーマのスタイルも解決する）
     shape.line.width, shape.line.fill.color   # 枠線
     shape.shapes                              # グループの中の図形
+
+# 追加、編集、削除
+from unifyxl import LineDash, ShapeFill, ShapeLine
+
+box = ws.add_shape("B2:D5", "roundRect", text="こんにちは")   # add_text_box()、add_connector() もある
+box.fill = ShapeFill.solid(wb.theme_color(ThemeColor.ACCENT2, tint=0.4))
+box.line = ShapeLine(ShapeFill.solid("FF0000"), width=2, dash=LineDash.DASH)
+box.text = "1 行目\n2 行目"                   # 先頭の文字の書式を引き継ぐ
+box.anchor = "F2:H5"
+box.rotation = 15
+ws.remove_shape(box)
 ```
 
 新規作成は `unifyxl.new_workbook("xlsx")` または `unifyxl.new_workbook("xls")` で行います。
@@ -127,9 +138,10 @@ for shape in ws.shapes:                       # テキストボックス、コ�
 - テーマの色は `srgbClr`、`sysClr`、`scrgbClr`、`hslClr` の表記を読み取れます。`prstClr` などそれ以外の表記の色と、`lumMod` などの色補正の子要素が付いた色は、既定テーマの色として扱い、警告を出します。
 - テーマが画像（テクスチャの塗りつぶしなど）を参照している xlsx を読み込んで保存すると、画像は保存されず、テーマの XML には参照だけが残ります。openpyxl が読み込んだテーマの XML だけを書き戻すためです。形式を変換するときは、他のパーツを参照する（`r:embed` などの属性を持つ）テーマの XML は引き継がず、色の定義だけを引き継ぎます。
 
-- 図形は、いまのところ読み取り専用ですが、xlsx として保存すると、重なり順と参照先のパーツ（画像、SmartArt のデータなど）も含めて保持されます。openpyxl が読み込めた画像とグラフは、openpyxl のオブジェクトから書き出します。画像のそれ以外の設定（トリミング、名前、ハイパーリンクなど）は、ファイルの内容を引き継ぎます。openpyxl が読み込めない画像（Pillow がない場合など）は、そのまま保持します。
+- 図形は、xlsx として保存すると、重なり順と参照先のパーツ（画像、SmartArt のデータなど）も含めて保持されます。openpyxl が読み込めた画像とグラフは、openpyxl のオブジェクトから書き出されます。画像のその他の設定（トリミング、名前、ハイパーリンクなど）は、ファイルの内容から引き継がれます。openpyxl が読み込めない画像（Pillow がない場合など）は、そのまま保持されます。
 - フォームコントロール、OLE オブジェクト、スライサー、タイムラインは保持されません。必要なデータを openpyxl が捨てるためです。別の形式への変換や `convert()` では、図形はすべて失われます。どちらの場合も、書き込む前に `ShapeLossWarning` を出します。
 - `wb.openpyxl_workbook.save()` で保存すると、この仕組みを通らないため図形は失われます。シート名を変えても、図形の中のシート参照（リンクするセルなど）は更新されません。グラフシート上の図形は保持されず、警告も出ません。
+- 代入できる塗りつぶしは、単色と「なし」だけです。`paragraphs` に代入すると文字の書式はすべて置き換わり、テキストを代入するとセルへのリンクは外れます。コネクタを他の図形に接続することはできません。画像とグラフの追加には openpyxl を使います。グラフで変更できるのは、名前、代替テキスト、表示・非表示、位置だけです。読み込みまたは前回の保存のあとに、画像の同じ部分（塗りつぶしなど）を unifyxl と openpyxl の両方で変更した場合は、openpyxl での変更が保存されます。ファイル内の図形が古いアプリケーション向けの代替版を持つ場合（`mc:AlternateContent`）、編集されるのは読み取った版だけです。
 - `shape.bounds` は、ファイルに保存された矩形です。保存されていない場合と、グラフの場合は、アンカーから計算しますが、列幅は近似値です。グラデーション、画像、パターンの塗りつぶしは、種類だけを返します。
 
 ### xls（xlrd + xlwt）

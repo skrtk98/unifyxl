@@ -5,8 +5,10 @@ from __future__ import annotations
 import colorsys
 import math
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from dataclasses import dataclass
 
+from ._xmlio import child_of, children, flatten
 from .shapes import FillKind, LineDash, ShapeFill, ShapeLine
 from .styles import THEME_COLOR_NAMES, Color
 
@@ -212,11 +214,11 @@ def color_child(el: ET.Element | None) -> ET.Element | None:
     return next((c for c in el if c.tag.startswith(A) and c.tag.endswith("Clr")), None)
 
 
-def find_fill(props: ET.Element | None) -> ET.Element | None:
+def find_fill(props: Iterable[ET.Element] | None) -> ET.Element | None:
     """The fill element among the children of ``spPr``, ``ln``, ..."""
     if props is None:
         return None
-    return next((c for c in props if c.tag.removeprefix(A) in (*_FILL_KINDS, "grpFill")), None)
+    return next((c for c in children(props) if c.tag.removeprefix(A) in (*_FILL_KINDS, "grpFill")), None)
 
 
 def read_fill(el: ET.Element, theme: list[str],
@@ -287,12 +289,77 @@ class ThemeStyles:
                 width = int(el.get("w", width))
             except ValueError:
                 pass
-            if el.find(f"{A}custDash") is not None:
+            if child_of(el, f"{A}custDash") is not None:
                 dash_value = None
-            preset = el.find(f"{A}prstDash")
+            preset = child_of(el, f"{A}prstDash")
             if preset is not None:
                 try:
                     dash_value = LineDash(preset.get("val", "solid"))
                 except ValueError:
                     dash_value = None
         return ShapeLine(fill, min(1584.0, max(0, width) / EMU), dash_value)
+
+
+def color_element(color: Color, transparency: float = 0.0) -> ET.Element:
+    """The inverse of :func:`resolve_color`."""
+    if color.theme is not None:
+        el = ET.Element(f"{A}schemeClr", val=THEME_COLOR_NAMES[color.theme])
+        if color.tint:
+            mod = round((1 - abs(color.tint)) * 100000)
+            ET.SubElement(el, f"{A}lumMod", val=str(mod))
+            if color.tint > 0:
+                ET.SubElement(el, f"{A}lumOff", val=str(100000 - mod))
+    else:
+        el = ET.Element(f"{A}srgbClr", val=color.rgb)
+    if transparency:
+        ET.SubElement(el, f"{A}alpha", val=str(round((1 - transparency) * 100000)))
+    return el
+
+
+def fill_element(fill: ShapeFill) -> ET.Element:
+    if not isinstance(fill, ShapeFill):
+        raise TypeError(f"expected a ShapeFill, not {fill!r}")
+    if fill.kind is FillKind.NONE:
+        return ET.Element(f"{A}noFill")
+    if fill.kind is not FillKind.SOLID:
+        raise ValueError(f"cannot create a {fill.kind.value} fill")
+    if fill.color is None:
+        raise ValueError("a solid fill needs a color")
+    el = ET.Element(f"{A}solidFill")
+    el.append(color_element(fill.color, fill.transparency))
+    return el
+
+
+def set_fill(props: ET.Element, fill: ET.Element, before: tuple[str, ...]) -> None:
+    """Replace the fill in ``props``, placed after the elements in ``before``."""
+    for el in list(props):
+        if el.tag.removeprefix(A) in (*_FILL_KINDS, "grpFill"):
+            props.remove(el)
+    insert_after(props, fill, before)
+
+
+def insert_after(parent: ET.Element, el: ET.Element, before: tuple[str, ...]) -> None:
+    index = 0
+    for i, child in enumerate(parent):
+        if child.tag.removeprefix(A) in before:
+            index = i + 1
+    parent.insert(index, el)
+
+
+def set_line(props: ET.Element, line: ShapeLine) -> None:
+    """Change the ``a:ln`` of ``props``, keeping its arrow heads, joins, etc."""
+    if not isinstance(line, ShapeLine):
+        raise TypeError(f"expected a ShapeLine, not {line!r}")
+    fill = fill_element(line.fill)
+    ln = props.find(f"{A}ln")
+    if ln is None:
+        ln = ET.Element(f"{A}ln")
+        insert_after(props, ln, ("xfrm", "custGeom", "prstGeom", *_FILL_KINDS, "grpFill"))
+    flatten(ln)
+    ln.set("w", str(round(line.width * EMU)))
+    set_fill(ln, fill, ())
+    if line.dash is not None:
+        for el in list(ln):
+            if el.tag in (f"{A}prstDash", f"{A}custDash"):
+                ln.remove(el)
+        insert_after(ln, ET.Element(f"{A}prstDash", val=line.dash.value), tuple(_FILL_KINDS))

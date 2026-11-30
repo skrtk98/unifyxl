@@ -6,11 +6,13 @@ Lengths are in points (1/72 inch) and angles in degrees, unless noted.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any, Self
 
-from .styles import Color
+from .styles import Color, ColorLike, normalize_color
 from .utils import MAX_COLUMN, check_row
 
 __all__ = [
@@ -90,6 +92,15 @@ class TextAlignment(StrEnum):
     THAI_DISTRIBUTED = "thaiDist"
 
 
+# ST_Coordinate is limited to -27273042329600..27273042316900 EMU
+_MIN_POINTS = -2147483648.0
+_MAX_POINTS = 2147483647.0
+
+
+def clamp_points(value: float) -> float:
+    return min(_MAX_POINTS, max(_MIN_POINTS, value))
+
+
 def _number(name: str, value: object, low: float = -math.inf, high: float = math.inf) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{name} must be a number, not {value!r}")
@@ -118,8 +129,8 @@ class AnchorPoint:
         column = self.column
         if not isinstance(column, int) or isinstance(column, bool) or not 1 <= column <= MAX_COLUMN:
             raise ValueError(f"column must be an int in 1..{MAX_COLUMN}, not {column!r}")
-        _number("row_offset", self.row_offset)
-        _number("column_offset", self.column_offset)
+        _number("row_offset", self.row_offset, _MIN_POINTS, _MAX_POINTS)
+        _number("column_offset", self.column_offset, _MIN_POINTS, _MAX_POINTS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,8 +166,8 @@ class OneCellAnchor:
     height: float
 
     def __post_init__(self) -> None:
-        _number("width", self.width, 0)
-        _number("height", self.height, 0)
+        _number("width", self.width, 0, _MAX_POINTS)
+        _number("height", self.height, 0, _MAX_POINTS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,10 +187,10 @@ class AbsoluteAnchor:
     height: float
 
     def __post_init__(self) -> None:
-        _number("left", self.left)
-        _number("top", self.top)
-        _number("width", self.width, 0)
-        _number("height", self.height, 0)
+        _number("left", self.left, _MIN_POINTS, _MAX_POINTS)
+        _number("top", self.top, _MIN_POINTS, _MAX_POINTS)
+        _number("width", self.width, 0, _MAX_POINTS)
+        _number("height", self.height, 0, _MAX_POINTS)
 
 
 #: Any of the three ways a shape is attached to its sheet.
@@ -227,6 +238,32 @@ class ShapeFill:
             if self.kind is not FillKind.SOLID:
                 raise ValueError("only a solid fill has a color")
 
+    @classmethod
+    def solid(cls, color: ColorLike, transparency: float = 0.0) -> ShapeFill:
+        """Make a solid fill.
+
+        Args:
+            color: A :class:`unifyxl.Color`, hex string or RGB tuple.
+            transparency: ``0.0`` (opaque, the default) to ``1.0``.
+
+        Returns:
+            The fill.
+        """
+        return cls(FillKind.SOLID, normalize_color(color), transparency)
+
+    @classmethod
+    def none(cls) -> ShapeFill:
+        """Make a fill that paints nothing.
+
+        Returns:
+            The fill.
+        """
+        return cls()
+
+    def replace(self, **changes: Any) -> Self:
+        """Return a copy with the given fields changed."""
+        return dataclasses.replace(self, **changes)
+
 
 @dataclass(frozen=True, slots=True)
 class ShapeLine:
@@ -246,6 +283,10 @@ class ShapeLine:
         _number("width", self.width, 0, 1584)
         if self.dash is not None:
             object.__setattr__(self, "dash", LineDash(self.dash))
+
+    def replace(self, **changes: Any) -> Self:
+        """Return a copy with the given fields changed."""
+        return dataclasses.replace(self, **changes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,6 +311,10 @@ class TextRun:
     underline: bool | None = None
     color: Color | None = None
 
+    def replace(self, **changes: Any) -> Self:
+        """Return a copy with the given fields changed."""
+        return dataclasses.replace(self, **changes)
+
 
 @dataclass(frozen=True, slots=True)
 class TextParagraph:
@@ -292,3 +337,7 @@ class TextParagraph:
     def text(self) -> str:
         """str: The text of all runs; read-only."""
         return "".join(r.text for r in self.runs)
+
+    def replace(self, **changes: Any) -> Self:
+        """Return a copy with the given fields changed."""
+        return dataclasses.replace(self, **changes)

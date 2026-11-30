@@ -23,6 +23,7 @@ from .exceptions import (
     ShapeLossWarning,
     UnsupportedFeatureError,
 )
+from .shapes import ShapeAnchor, ShapeFill, ShapeLine
 from .styles import (
     DEFAULT_THEME_COLORS,
     Alignment,
@@ -496,7 +497,99 @@ class Worksheet(ABC):
         Raises:
             UnsupportedFeatureError: The workbook is an xls workbook.
         """
-        raise UnsupportedFeatureError(f"shapes are not supported in {self._workbook.format} workbooks")
+        raise self._no_shapes()
+
+    def add_shape(
+        self, anchor: ShapeAnchor | CellRange | str, geometry: str = "rect", *, text: str = "",
+        fill: ShapeFill | None = None, line: ShapeLine | None = None, name: str | None = None,
+    ) -> Shape:
+        """Add a shape in front of the others (xlsx only).
+
+        Args:
+            anchor: Position: a range such as ``"B2:D5"``, or a
+                :class:`TwoCellAnchor`, :class:`OneCellAnchor` or
+                :class:`AbsoluteAnchor`.
+            geometry: DrawingML preset name, such as ``"rect"``, ``"roundRect"``,
+                ``"ellipse"`` or ``"rightArrow"``.
+            text: Text; ``"\\n"`` separates paragraphs.
+            fill: Background. Defaults to the theme's style in accent color 1.
+            line: Outline. Defaults to the theme's style in accent color 1.
+            name: Name; generated if ``None``.
+
+        Returns:
+            A handle to the new shape.
+
+        Raises:
+            UnsupportedFeatureError: The workbook is an xls workbook.
+            ValueError: The anchor, geometry, text, fill or line is invalid.
+        """
+        raise self._no_shapes()
+
+    def add_text_box(
+        self, anchor: ShapeAnchor | CellRange | str, text: str = "", *,
+        fill: ShapeFill | None = None, line: ShapeLine | None = None, name: str | None = None,
+    ) -> Shape:
+        """Add a text box in front of the other shapes (xlsx only).
+
+        Args:
+            anchor: Position, as for :meth:`add_shape`.
+            text: Text; ``"\\n"`` separates paragraphs.
+            fill: Background. Defaults to the theme's light color.
+            line: Outline. Defaults to a thin gray line.
+            name: Name; generated if ``None``.
+
+        Returns:
+            A handle to the new text box.
+
+        Raises:
+            UnsupportedFeatureError: The workbook is an xls workbook.
+            ValueError: The anchor, text, fill or line is invalid.
+        """
+        raise self._no_shapes()
+
+    def add_connector(
+        self, anchor: ShapeAnchor | CellRange | str, geometry: str = "line", *,
+        flip_horizontal: bool = False, flip_vertical: bool = False,
+        line: ShapeLine | None = None, name: str | None = None,
+    ) -> Shape:
+        """Add a line or connector in front of the other shapes (xlsx only).
+
+        It runs from the top left to the bottom right of the anchor unless it
+        is flipped, and is not attached to other shapes.
+
+        Args:
+            anchor: Position, as for :meth:`add_shape`.
+            geometry: DrawingML preset name, such as ``"line"`` or
+                ``"bentConnector3"``.
+            flip_horizontal: Mirror left to right.
+            flip_vertical: Mirror top to bottom.
+            line: Stroke. Defaults to the theme's style in accent color 1.
+            name: Name; generated if ``None``.
+
+        Returns:
+            A handle to the new connector.
+
+        Raises:
+            UnsupportedFeatureError: The workbook is an xls workbook.
+            ValueError: The anchor, geometry or line is invalid.
+        """
+        raise self._no_shapes()
+
+    def remove_shape(self, shape: Shape) -> None:
+        """Remove a shape, picture, chart, connector or group (xlsx only).
+
+        Args:
+            shape: A handle obtained from this sheet, or from one of its groups.
+
+        Raises:
+            UnsupportedFeatureError: The workbook is an xls workbook.
+            ValueError: The shape is not on this sheet, or is the last member
+                of a group.
+        """
+        raise self._no_shapes()
+
+    def _no_shapes(self) -> UnsupportedFeatureError:
+        return UnsupportedFeatureError(f"shapes are not supported in {self._workbook.format} workbooks")
 
     def _lost_shapes(self, converting: bool) -> int:
         """Number of shapes that saving (or converting) would drop."""

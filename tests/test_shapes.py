@@ -28,8 +28,6 @@ from unifyxl import (
 from unifyxl._dmlcolor import A, resolve_color
 from unifyxl.styles import DEFAULT_THEME_COLORS
 
-pytestmark = pytest.mark.filterwarnings("ignore:DrawingML support")
-
 
 def shapes(*anchors, **kw):
     return unifyxl.load_workbook(book(*anchors, **kw)).active.shapes
@@ -300,7 +298,9 @@ def test_saving_without_shapes_does_not_warn():
 
 
 def test_saving_warns(tmp_path):
-    wb = unifyxl.load_workbook(book(two_cell(sp())))
+    control = sp(nv="").replace("/><xdr:cNvSpPr", '><a:extLst><a:ext uri="{63B3BB69-23CF-44E3-9099-C40C66FF867C}">'
+                                '<a14:compatExt spid="_x0000_s1025"/></a:ext></a:extLst></xdr:cNvPr><xdr:cNvSpPr')
+    wb = unifyxl.load_workbook(book(two_cell(control)))
     target = tmp_path / "out.xlsx"
     with warnings.catch_warnings():
         warnings.simplefilter("error", unifyxl.ShapeLossWarning)

@@ -490,9 +490,8 @@ class Worksheet(ABC):
         """tuple[Shape, ...]: Shapes on the sheet, back to front (xlsx only).
 
         Includes text boxes, connectors, groups, pictures and charts. Members of
-        a group are available from the group's own ``shapes``. The tuple reflects
-        the loaded file; pictures and charts added through openpyxl appear after
-        saving and loading.
+        a group are available from the group's own ``shapes``. Pictures and charts
+        added through openpyxl appear after saving and loading.
 
         Raises:
             UnsupportedFeatureError: The workbook is an xls workbook.

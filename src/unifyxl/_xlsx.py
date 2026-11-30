@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import colorsys
 import copy
+import datetime
 import io
 import math
 import os
@@ -30,16 +31,16 @@ from openpyxl.styles.colors import COLOR_INDEX
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple
 
+from . import _xlsxio
 from ._base import CellValue, Workbook, Worksheet
 from ._dmlcolor import ThemeStyles
-from ._drawing import Drawing, Package, Shape, drawing_part
+from ._drawing import Drawing, Package, Shape
 from .shapes import (
     AbsoluteAnchor,
     AnchorPoint,
     OneCellAnchor,
     ShapeAnchor,
     ShapeBounds,
-    ShapeKind,
 )
 from .styles import (
     DEFAULT_THEME_COLORS,
@@ -262,7 +263,7 @@ class XlsxWorksheet(Worksheet):
         super().__init__(workbook)
         self._ws = ows
         self._drawing: Drawing | None = None
-        self._loaded_objects = 0
+        self._vml_controls = 0
         self._widthless: set[int] = set()  # first columns of <col>s without a width
 
     @property
@@ -459,13 +460,12 @@ class XlsxWorksheet(Worksheet):
         return () if self._drawing is None else self._drawing.shapes()
 
     def _lost_shapes(self, converting: bool) -> int:
-        anchors = 0 if self._drawing is None else len(self._drawing.anchors())
-        # openpyxl keeps the pictures and charts it could load
-        openpyxl_kinds = sum(s.kind in (ShapeKind.PICTURE, ShapeKind.CHART) for s in self.shapes)
-        lost = anchors - min(openpyxl_kinds, self._loaded_objects)
         if converting:
-            lost += len(self._ws._charts) + len(self._ws._images)
-        return lost
+            ours = 0 if self._drawing is None else self._drawing.unmodeled()
+            return ours + len(self._ws._charts) + len(self._ws._images)
+        lost = 0 if self._drawing is None else self._drawing.lost()
+        # a control drawn with VML usually has a DrawingML counterpart as well
+        return max(lost, self._vml_controls)
 
     def _theme_styles(self) -> ThemeStyles:
         wb: XlsxWorkbook = self._workbook  # type: ignore[assignment]
@@ -578,20 +578,21 @@ class XlsxWorkbook(Workbook):
             data = source.read()
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             keep_vba = "xl/vbaProject.bin" in zf.namelist()
-        owb = openpyxl.load_workbook(io.BytesIO(data), data_only=data_only, keep_vba=keep_vba)
         parts = _sheet_parts(data)
+        owb, drawings = _xlsxio.load(data, data_only, keep_vba, parts)
         _restore_merged_styles(owb, data, parts)
         path = os.fspath(source) if isinstance(source, (str, os.PathLike)) else None
         wb = cls(owb, path)
         package = Package(data)
         for ows in owb.worksheets:
-            part = drawing_part(package, parts[ows.title]) if ows.title in parts else None
-            if part is not None:
+            # openpyxl keeps the VML of workbooks with macros
+            if not keep_vba and ows.title in parts:
+                wb._wrap(ows)._vml_controls = _xlsxio.vml_controls(package, parts[ows.title])
+            drawing = drawings.get(ows.title)
+            if drawing is not None:
                 ws = wb._wrap(ows)
-                ws._drawing = Drawing(ws, package.read(part))
-                ws._widthless = _widthless_columns(package, parts[ows.title])
-                ws._loaded_objects = len(ows._charts) + sum(
-                    getattr(i.anchor, "groupShape", None) is None for i in ows._images)
+                ws._drawing, drawing.sheet = drawing, ws
+                ws._widthless = _widthless_columns(drawing.package, parts[ows.title])
         return wb
 
     @property
@@ -671,7 +672,13 @@ class XlsxWorkbook(Workbook):
     def _save(self, target) -> None:
         if not self._wb.worksheets:
             raise ValueError("a workbook must contain at least one worksheet")
-        self._wb.save(target)
+        owb = self._wb
+        if owb.read_only or owb.write_only:
+            owb.save(target)
+            return
+        now = datetime.datetime.now(tz=datetime.timezone.utc)
+        owb.properties.modified = now.replace(tzinfo=None)
+        _xlsxio.Writer(self, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, allowZip64=True)).save()
 
     # ---- color / style conversion ------------------------------------
     def _color_from(self, c) -> Color | None:

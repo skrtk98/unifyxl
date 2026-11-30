@@ -9,8 +9,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from . import _xmlio
 from ._dmlcolor import (
     EMU,
     A,
@@ -47,6 +48,8 @@ R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 C_URI = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 CX_URI = "http://schemas.microsoft.com/office/drawing/2014/chartex"
 DRAWING_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing"
+A14 = "{http://schemas.microsoft.com/office/drawing/2010/main}"
+_KEPT_GRAPHICS = (C_URI, CX_URI, "http://schemas.openxmlformats.org/drawingml/2006/diagram")
 _RELS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 
 ANCHOR_TAGS = (f"{XDR}twoCellAnchor", f"{XDR}oneCellAnchor", f"{XDR}absoluteAnchor")
@@ -66,11 +69,21 @@ class Package:
     """Read access to the parts of the file a workbook was loaded from."""
 
     def __init__(self, data: bytes) -> None:
-        self._zip = zipfile.ZipFile(io.BytesIO(data))
-        self.names = set(self._zip.namelist())
+        self.zip = zipfile.ZipFile(io.BytesIO(data))
+        self.names = set(self.zip.namelist())
+        self._types: dict[str, str] | None = None
 
     def read(self, name: str) -> bytes:
-        return self._zip.read(name)
+        return self.zip.read(name)
+
+    def content_type(self, part: str) -> str:
+        if self._types is None:
+            self._types = {}
+            for el in ET.fromstring(self.read("[Content_Types].xml")):
+                key = el.get("PartName") or "." + el.get("Extension", "").lower()
+                self._types[key] = el.get("ContentType", "")
+        ext = posixpath.splitext(part)[1].lower()
+        return self._types.get("/" + part) or self._types.get(ext) or "application/octet-stream"
 
     def relations(self, part: str) -> list[Relation]:
         folder, name = posixpath.split(part)
@@ -87,11 +100,11 @@ class Package:
         return out
 
 
-def drawing_part(package: Package, sheet_part: str) -> str | None:
-    for rel in package.relations(sheet_part):
-        if rel.type == DRAWING_REL and not rel.external and rel.target in package.names:
-            return rel.target
-    return None
+    def drawing_of(self, sheet_part: str) -> str | None:
+        for rel in self.relations(sheet_part):
+            if rel.type == DRAWING_REL and not rel.external and rel.target in self.names:
+                return rel.target
+        return None
 
 
 def branch(el: ET.Element) -> ET.Element | None:
@@ -119,15 +132,80 @@ def drawable(anchor: ET.Element) -> ET.Element | None:
     return next((c for c in children(anchor) if c.tag in _SHAPE_TAGS), None)
 
 
+def _writable(el: ET.Element) -> bool:
+    """Whether an object can be written back.
+
+    Form controls, OLE objects, slicers and timelines need parts that openpyxl
+    drops, and Excel rejects files where those are missing.
+    """
+    return not any(
+        e.tag == f"{A14}compatExt" or (e.tag == f"{A}graphicData" and e.get("uri") not in _KEPT_GRAPHICS)
+        for e in el.iter()
+    )
+
+
+def prune(el: ET.Element) -> tuple[ET.Element | None, int]:
+    """What can be written back of an anchor, group or other object, and how
+    many objects are left out."""
+    if _writable(el):
+        return el, 0
+    if el.tag == f"{MC}AlternateContent":
+        option = branch(el)
+        return None, 1 if option is None else max(1, prune(option)[1])
+    if el.tag not in (*ANCHOR_TAGS, f"{XDR}grpSp", f"{MC}Choice", f"{MC}Fallback"):
+        return None, 1
+    copied = ET.Element(el.tag, el.attrib)
+    copied.text, copied.tail = el.text, el.tail
+    lost = 0
+    has_object = False
+    for child in el:
+        kept, n = prune(child)
+        lost += n
+        if kept is not None:
+            copied.append(kept)
+            has_object = has_object or kept.tag in _SHAPE_TAGS or kept.tag == f"{MC}AlternateContent"
+    return (copied if has_object else None), lost
+
+
+def _anchors(items: list[ET.Element]) -> list[ET.Element]:
+    holder = ET.Element("x")
+    holder.extend(items)
+    return [a for a in children(holder) if a.tag in ANCHOR_TAGS]
+
+
 class Drawing:
     """The parsed drawing part of one sheet."""
 
-    def __init__(self, sheet: XlsxWorksheet, xml: bytes) -> None:
-        self.sheet = sheet
-        self.root = ET.fromstring(xml)
+    sheet: XlsxWorksheet
+
+    def __init__(self, package: Package, part: str) -> None:
+        self.package = package
+        self.part = part
+        self.prefixes: dict[str, str] = {}
+        self.root = _xmlio.parse(package.read(part), self.prefixes)
+        #: openpyxl's chart or image for an anchor, by id() of the anchor
+        self.objects: dict[int, Any] = {}
+        #: what openpyxl held for a picture after loading
+        self.snapshots: dict[int, bytes | None] = {}
+
+
+    def _present(self, child: ET.Element, ows: Any) -> bool:
+        obj = self.objects.get(id(child))
+        return obj is None or any(o is obj for o in (*ows._charts, *ows._images))
+
+    def has_content(self, ows: Any) -> bool:
+        return any(self._present(c, ows) and (id(c) in self.objects or prune(c)[0] is not None) for c in self.root)
+
+    def lost(self) -> int:
+        """Number of objects that cannot be written back."""
+        return sum(prune(c)[1] for c in self.root if id(c) not in self.objects)
 
     def anchors(self) -> list[ET.Element]:
-        return [a for a in children(self.root) if a.tag in ANCHOR_TAGS]
+        return _anchors([c for c in self.root if self._present(c, self.sheet._ws)])
+
+    def unmodeled(self) -> int:
+        """Number of anchors openpyxl does not have an object for."""
+        return len([a for a in self.anchors() if id(a) not in self.objects])
 
     def shapes(self) -> tuple[Shape, ...]:
         out = []

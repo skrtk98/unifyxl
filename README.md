@@ -25,7 +25,7 @@ formatting intact. Unlike pandas, it reads and writes more than values:
 - Merged cells, including the formatting of every cell in the range
 - Column widths, row heights, freeze panes
 - Theme colors (kept as theme references in xlsx)
-- Shapes (xlsx, read-only): position, fill, outline and text
+- Shapes (xlsx): read their position, fill, outline and text, and keep them when saving
 
 ## Installation
 
@@ -131,7 +131,9 @@ Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbo
 - Theme colors in the `srgbClr`, `sysClr`, `scrgbClr` and `hslClr` notations are read. Colors in other notations such as `prstClr`, and colors with color transform child elements such as `lumMod`, are treated as the default theme color, with a warning.
 - If you load and save an xlsx whose theme references images (texture fills, etc.), the images are not saved and only the references remain in the theme XML, because openpyxl writes back only the theme XML it loaded. When converting formats, a theme XML that references other parts (has attributes such as `r:embed`) is not carried over; only its color definitions are.
 
-- Shapes are read-only for now. **Saving a workbook drops its shapes**, because openpyxl keeps only charts and pictures (pictures only if Pillow is installed). unifyxl issues a `ShapeLossWarning` before saving or converting such a workbook.
+- Shapes are read-only for now, but kept when you save as xlsx, with their z-order and the parts they refer to (pictures, SmartArt data, etc.). Pictures and charts that openpyxl could load are written from openpyxl's objects; a picture keeps its other settings (crop, name, hyperlink, etc.) from the file. Pictures that openpyxl cannot load (e.g. without Pillow) are kept as they are.
+- Form controls, OLE objects, slicers and timelines are not kept, because openpyxl drops the data they depend on. Converting to another format, or with `convert()`, drops all shapes. In both cases unifyxl issues a `ShapeLossWarning` before writing.
+- Saving through `wb.openpyxl_workbook.save()` bypasses this and drops the shapes. References to sheets inside shapes (such as a linked cell) are not updated when a sheet is renamed. Shapes on chart sheets are not kept, and no warning is issued for them.
 - `shape.bounds` is the rectangle stored in the file. If there is none, and always for charts, it is computed from the anchor, with approximate column widths. Gradient, picture and pattern fills report only their kind.
 
 ### xls (xlrd + xlwt)

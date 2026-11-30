@@ -25,6 +25,7 @@ formatting intact. Unlike pandas, it reads and writes more than values:
 - Merged cells, including the formatting of every cell in the range
 - Column widths, row heights, freeze panes
 - Theme colors (kept as theme references in xlsx)
+- Shapes (xlsx, read-only): position, fill, outline and text
 
 ## Installation
 
@@ -80,6 +81,18 @@ wb.save("output.xls")
 wb.save("output.xlsx")                        # a different extension converts on save
 ```
 
+Shapes in an xlsx sheet:
+
+```python
+for shape in ws.shapes:                       # text boxes, connectors, groups, pictures, charts too
+    shape.kind, shape.name, shape.text        # ShapeKind.SHAPE, "Rectangle 1", "Hello"
+    shape.anchor                              # cells (1-based) or sheet position it is attached to
+    shape.bounds                              # left, top, width, height in points
+    shape.fill.kind, shape.fill.color         # FillKind.SOLID, Color (theme styles are resolved)
+    shape.line.width, shape.line.fill.color   # outline
+    shape.shapes                              # members of a group
+```
+
 Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbook("xls")`.
 
 ## API overview
@@ -118,7 +131,11 @@ Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbo
 - Theme colors in the `srgbClr`, `sysClr`, `scrgbClr` and `hslClr` notations are read. Colors in other notations such as `prstClr`, and colors with color transform child elements such as `lumMod`, are treated as the default theme color, with a warning.
 - If you load and save an xlsx whose theme references images (texture fills, etc.), the images are not saved and only the references remain in the theme XML, because openpyxl writes back only the theme XML it loaded. When converting formats, a theme XML that references other parts (has attributes such as `r:embed`) is not carried over; only its color definitions are.
 
+- Shapes are read-only for now. **Saving a workbook drops its shapes**, because openpyxl keeps only charts and pictures (pictures only if Pillow is installed). unifyxl issues a `ShapeLossWarning` before saving or converting such a workbook.
+- `shape.bounds` is the rectangle stored in the file. If there is none, and always for charts, it is computed from the anchor, with approximate column widths. Gradient, picture and pattern fills report only their kind.
+
 ### xls (xlrd + xlwt)
+- Shapes cannot be read: `ws.shapes` raises `UnsupportedFeatureError`.
 - xlrd only reads and xlwt only writes. So xls files are converted into an in-memory model on load and rebuilt with xlwt on save. **Charts, images, comments, data validation, conditional formatting and the like are not saved.**
 - xlrd cannot read formulas. When you read an xls file, formula cells contain their last calculated value. Writing a string such as `"=A1*2"` saves it as an xlwt formula (formulas xlwt cannot parse raise `ValueError` on save). xlwt does not write calculated results, so reading the file back with unifyxl gives an empty string.
 - Colors are assigned to the palette (56 colors). The palette of a loaded file is kept, as are colors referenced by number formats such as `[Color10]`. If there are not enough free slots, the colors used by the fewest cells are replaced by the nearest color, with a warning.

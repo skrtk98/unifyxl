@@ -21,6 +21,7 @@ C3           塗りなし、罫線 下だけ     黄色、罫線 左右上下
 - セル結合（結合範囲の各セルの書式も含む）
 - 列幅、行の高さ、ウィンドウ枠の固定
 - テーマ色（xlsx ではテーマ参照のまま保持）
+- 図形（xlsx のみ、読み取り専用）: 位置、塗りつぶし、枠線、テキスト
 
 ## インストール
 
@@ -76,6 +77,18 @@ wb.save("output.xls")
 wb.save("output.xlsx")                        # 拡張子が違えば変換して保存
 ```
 
+xlsx のシートにある図形は、次のように読み取ります。
+
+```python
+for shape in ws.shapes:                       # テキストボックス、コネクタ、グループ、画像、グラフも含む
+    shape.kind, shape.name, shape.text        # ShapeKind.SHAPE、"Rectangle 1"、"Hello"
+    shape.anchor                              # 固定先のセル（行・列は 1 始まり）、またはシート上の位置
+    shape.bounds                              # left、top、width、height（ポイント）
+    shape.fill.kind, shape.fill.color         # FillKind.SOLID、Color（テーマのスタイルも解決する）
+    shape.line.width, shape.line.fill.color   # 枠線
+    shape.shapes                              # グループの中の図形
+```
+
 新規作成は `unifyxl.new_workbook("xlsx")` または `unifyxl.new_workbook("xls")` で行います。
 
 ## API の概要
@@ -114,7 +127,11 @@ wb.save("output.xlsx")                        # 拡張子が違えば変換し�
 - テーマの色は `srgbClr`、`sysClr`、`scrgbClr`、`hslClr` の表記を読み取れます。`prstClr` などそれ以外の表記の色と、`lumMod` などの色補正の子要素が付いた色は、既定テーマの色として扱い、警告を出します。
 - テーマが画像（テクスチャの塗りつぶしなど）を参照している xlsx を読み込んで保存すると、画像は保存されず、テーマの XML には参照だけが残ります。openpyxl が読み込んだテーマの XML だけを書き戻すためです。形式を変換するときは、他のパーツを参照する（`r:embed` などの属性を持つ）テーマの XML は引き継がず、色の定義だけを引き継ぎます。
 
+- 図形は、いまのところ読み取り専用です。**図形のあるブックを保存すると、図形は失われます。** openpyxl が保存できるのはグラフと画像だけだからです（画像は Pillow がある場合のみ）。該当するブックを保存・変換するときは、書き込む前に `ShapeLossWarning` を出します。
+- `shape.bounds` は、ファイルに保存された矩形です。保存されていない場合と、グラフの場合は、アンカーから計算しますが、列幅は近似値です。グラデーション、画像、パターンの塗りつぶしは、種類だけを返します。
+
 ### xls（xlrd + xlwt）
+- 図形は読み取れません。`ws.shapes` は `UnsupportedFeatureError` になります。
 - xlrd は読み込み専用、xlwt は書き出し専用です。そのため xls は読み込み時にメモリ上のモデルへ変換し、保存時に xlwt で作り直します。**グラフ、画像、コメント、入力規則、条件付き書式などは保存されません。**
 - xlrd は数式を読めません。xls を読むと、数式のセルには最後に計算された値が入っています。`"=A1*2"` のような文字列を書き込むと、xlwt の数式として保存されます（xlwt が解釈できない数式は保存時に `ValueError`）。xlwt は計算結果を書かないため、unifyxl で xls から読み直すと空文字列になります。
 - 色はパレット（56 色）に割り当てます。読み込んだファイルのパレットを引き継ぎ、表示形式の `[Color10]` などが参照する色は保持します。空きが足りない場合は、使用セル数の少ない色から最も近い色に置き換え、警告を出します。

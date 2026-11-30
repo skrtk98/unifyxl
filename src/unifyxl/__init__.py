@@ -26,11 +26,31 @@ import os
 from typing import IO
 
 from ._base import Cell, Workbook, Worksheet
+from ._drawing import Shape
 from .exceptions import (
     FormatLimitError,
     MergedCellError,
+    ShapeLossWarning,
     UnifyXLError,
+    UnsupportedFeatureError,
     UnsupportedFormatError,
+)
+from .shapes import (
+    AbsoluteAnchor,
+    AnchorPoint,
+    FillKind,
+    LineDash,
+    OneCellAnchor,
+    Placement,
+    ShapeAnchor,
+    ShapeBounds,
+    ShapeFill,
+    ShapeKind,
+    ShapeLine,
+    TextAlignment,
+    TextParagraph,
+    TextRun,
+    TwoCellAnchor,
 )
 from .styles import (
     THEME_COLOR_NAMES,
@@ -55,7 +75,9 @@ from .utils import CellRange, column_index, column_letter, coordinate, parse_coo
 
 __all__ = [
     "THEME_COLOR_NAMES",
+    "AbsoluteAnchor",
     "Alignment",
+    "AnchorPoint",
     "Border",
     "BorderStyle",
     "Cell",
@@ -64,15 +86,31 @@ __all__ = [
     "Color",
     "ColorLike",
     "Fill",
+    "FillKind",
     "FillPattern",
     "Font",
     "FormatLimitError",
     "HorizontalAlignment",
+    "LineDash",
     "MergedCellError",
+    "OneCellAnchor",
+    "Placement",
+    "Shape",
+    "ShapeAnchor",
+    "ShapeBounds",
+    "ShapeFill",
+    "ShapeKind",
+    "ShapeLine",
+    "ShapeLossWarning",
     "Side",
+    "TextAlignment",
+    "TextParagraph",
+    "TextRun",
     "ThemeColor",
+    "TwoCellAnchor",
     "UnderlineStyle",
     "UnifyXLError",
+    "UnsupportedFeatureError",
     "UnsupportedFormatError",
     "VertAlign",
     "VerticalAlignment",

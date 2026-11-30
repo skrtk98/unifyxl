@@ -31,6 +31,16 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple
 
 from ._base import CellValue, Workbook, Worksheet
+from ._dmlcolor import ThemeStyles
+from ._drawing import Drawing, Package, Shape, drawing_part
+from .shapes import (
+    AbsoluteAnchor,
+    AnchorPoint,
+    OneCellAnchor,
+    ShapeAnchor,
+    ShapeBounds,
+    ShapeKind,
+)
 from .styles import (
     DEFAULT_THEME_COLORS,
     THEME_COLOR_NAMES,
@@ -172,7 +182,19 @@ def _has_part_references(xml: bytes | str) -> bool:
     return any(k.startswith(_REL_NS) for el in root.iter() for k in el.attrib)
 
 
-def _restore_merged_styles(owb: Any, data: bytes) -> None:
+def _sheet_parts(data: bytes) -> dict[str, str]:
+    """Part name of every sheet, by title."""
+    from openpyxl.reader.excel import ExcelReader, _find_workbook_part
+    from openpyxl.reader.workbook import WorkbookParser
+
+    reader = ExcelReader(io.BytesIO(data))
+    reader.read_manifest()
+    parser = WorkbookParser(reader.archive, _find_workbook_part(reader.package).PartName[1:])
+    parser.parse()
+    return {sheet.name: rel.target for sheet, rel in parser.find_sheets()}
+
+
+def _restore_merged_styles(owb: Any, data: bytes, paths: dict[str, str]) -> None:
     """Give every cell of a merged range back the style stored in the file.
 
     On load openpyxl resets non-anchor merged cells, copies the bottom-right
@@ -184,14 +206,7 @@ def _restore_merged_styles(owb: Any, data: bytes) -> None:
     sheets = [ws for ws in owb.worksheets if ws.merged_cells.ranges]
     if not sheets:
         return
-    from openpyxl.reader.excel import ExcelReader, _find_workbook_part
-    from openpyxl.reader.workbook import WorkbookParser
-
-    reader = ExcelReader(io.BytesIO(data))
-    reader.read_manifest()
-    parser = WorkbookParser(reader.archive, _find_workbook_part(reader.package).PartName[1:])
-    parser.parse()
-    paths = {sheet.name: rel.target for sheet, rel in parser.find_sheets()}
+    archive = zipfile.ZipFile(io.BytesIO(data))
     styles = owb._cell_styles
     for ws in sheets:
         path = paths.get(ws.title)
@@ -201,7 +216,7 @@ def _restore_merged_styles(owb: Any, data: bytes) -> None:
         found: dict[tuple[int, int], int] = {}
         # Like openpyxl, a <row>/<c> without "r" follows its predecessor.
         row_idx, col_idx = 0, 0
-        with reader.archive.open(path) as fh:
+        with archive.open(path) as fh:
             for event, el in ET.iterparse(fh, events=("start", "end")):
                 tag = el.tag.rpartition("}")[2]
                 if event == "start":
@@ -246,6 +261,9 @@ class XlsxWorksheet(Worksheet):
     def __init__(self, workbook: XlsxWorkbook, ows) -> None:
         super().__init__(workbook)
         self._ws = ows
+        self._drawing: Drawing | None = None
+        self._loaded_objects = 0
+        self._widthless: set[int] = set()  # first columns of <col>s without a width
 
     @property
     def openpyxl_worksheet(self):
@@ -435,6 +453,75 @@ class XlsxWorksheet(Worksheet):
         else:
             self._ws.row_dimensions[row].height = float(height)
 
+    # ---- shapes ------------------------------------------------------
+    @property
+    def shapes(self) -> tuple[Shape, ...]:
+        return () if self._drawing is None else self._drawing.shapes()
+
+    def _lost_shapes(self, converting: bool) -> int:
+        anchors = 0 if self._drawing is None else len(self._drawing.anchors())
+        # openpyxl keeps the pictures and charts it could load
+        openpyxl_kinds = sum(s.kind in (ShapeKind.PICTURE, ShapeKind.CHART) for s in self.shapes)
+        lost = anchors - min(openpyxl_kinds, self._loaded_objects)
+        if converting:
+            lost += len(self._ws._charts) + len(self._ws._images)
+        return lost
+
+    def _theme_styles(self) -> ThemeStyles:
+        wb: XlsxWorkbook = self._workbook  # type: ignore[assignment]
+        return wb._theme_styles()
+
+    def _left(self, column: int) -> float:
+        """Left edge of a column in points (approximate, see ``bounds``)."""
+        fmt = self._ws.sheet_format
+        if fmt.defaultColWidth is not None:
+            default = _column_points(float(fmt.defaultColWidth))
+        else:
+            chars = fmt.baseColWidth if fmt.baseColWidth is not None else 8
+            default = math.ceil((chars * 7 + 5) / 8) * 8 * 0.75
+        total = (column - 1) * default
+        for dim in self._ws.column_dimensions.values():
+            lo = dim.min if dim.min is not None else column_index(dim.index)
+            # openpyxl reads a column without a width as 13 wide
+            has_width = dim.width and not (dim.width == 13 and lo in self._widthless)
+            hi = min(dim.max if dim.max is not None else lo, column - 1)
+            if hi < lo:
+                continue
+            if dim.hidden:
+                total -= default * (hi - lo + 1)
+            elif has_width:
+                total += (_column_points(float(dim.width)) - default) * (hi - lo + 1)
+        return total
+
+    def _top(self, row: int) -> float:
+        """Top edge of a row in points."""
+        fmt = self._ws.sheet_format
+        default = float(fmt.defaultRowHeight) if fmt.defaultRowHeight is not None else 15.0
+        unlisted = 0.0 if fmt.zeroHeight else default  # height of rows without a <row>
+        total = (row - 1) * unlisted
+        for r, dim in self._ws.row_dimensions.items():
+            if r < row:
+                if dim.hidden:
+                    total -= unlisted
+                else:
+                    total += (default if dim.height is None else float(dim.height)) - unlisted
+        return total
+
+    def _position(self, p: AnchorPoint) -> tuple[float, float]:
+        # Excel keeps a point within its cell even if the offset exceeds it.
+        left, top = self._left(p.column), self._top(p.row)
+        return (min(left + p.column_offset, self._left(p.column + 1)),
+                min(top + p.row_offset, self._top(p.row + 1)))
+
+    def _anchor_bounds(self, anchor: ShapeAnchor) -> ShapeBounds:
+        if isinstance(anchor, AbsoluteAnchor):
+            return ShapeBounds(anchor.left, anchor.top, anchor.width, anchor.height)
+        left, top = self._position(anchor.start)
+        if isinstance(anchor, OneCellAnchor):
+            return ShapeBounds(left, top, anchor.width, anchor.height)
+        right, bottom = self._position(anchor.end)
+        return ShapeBounds(left, top, max(0.0, right - left), max(0.0, bottom - top))
+
     def _get_freeze_panes(self) -> str | None:
         return self._ws.freeze_panes
 
@@ -465,6 +552,7 @@ class XlsxWorkbook(Workbook):
         self._wb = owb
         self.path = path
         self._sheets: dict[int, XlsxWorksheet] = {}
+        self._styles_cache: tuple[Any, ThemeStyles] | None = None
         self._theme = _parse_theme_colors(getattr(owb, "loaded_theme", None))
         self._palette = list(owb._colors) if getattr(owb, "_colors", None) else list(COLOR_INDEX)
         default_font = owb._fonts[0] if owb._fonts else OFont(name="Calibri", sz=11)
@@ -491,9 +579,20 @@ class XlsxWorkbook(Workbook):
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             keep_vba = "xl/vbaProject.bin" in zf.namelist()
         owb = openpyxl.load_workbook(io.BytesIO(data), data_only=data_only, keep_vba=keep_vba)
-        _restore_merged_styles(owb, data)
+        parts = _sheet_parts(data)
+        _restore_merged_styles(owb, data, parts)
         path = os.fspath(source) if isinstance(source, (str, os.PathLike)) else None
-        return cls(owb, path)
+        wb = cls(owb, path)
+        package = Package(data)
+        for ows in owb.worksheets:
+            part = drawing_part(package, parts[ows.title]) if ows.title in parts else None
+            if part is not None:
+                ws = wb._wrap(ows)
+                ws._drawing = Drawing(ws, package.read(part))
+                ws._widthless = _widthless_columns(package, parts[ows.title])
+                ws._loaded_objects = len(ows._charts) + sum(
+                    getattr(i.anchor, "groupShape", None) is None for i in ows._images)
+        return wb
 
     @property
     def openpyxl_workbook(self) -> openpyxl.Workbook:
@@ -544,6 +643,14 @@ class XlsxWorkbook(Workbook):
             xml = _theme_xml_with_colors(colors)
         self._wb.loaded_theme = xml
         self._theme = _parse_theme_colors(xml)
+
+    def _theme_styles(self) -> ThemeStyles:
+        xml = getattr(self._wb, "loaded_theme", None)
+        if not xml:
+            from openpyxl.writer.theme import theme_xml as xml
+        if self._styles_cache is None or self._styles_cache[0] is not xml:
+            self._styles_cache = (xml, ThemeStyles.parse(self._theme, xml))
+        return self._styles_cache[1]
 
     def _get_palette(self) -> list[tuple[int, int, int]]:
         out = []
@@ -623,6 +730,24 @@ class XlsxWorkbook(Workbook):
                 return Side()
             return Side(s.style, self._color_from(s.color))
         return Border(side(b.left), side(b.right), side(b.top), side(b.bottom))
+
+
+def _widthless_columns(package: Package, part: str) -> set[int]:
+    out: set[int] = set()
+    for _, el in ET.iterparse(io.BytesIO(package.read(part)), events=("start",)):
+        tag = el.tag.rpartition("}")[2]
+        if tag == "sheetData":
+            break
+        if tag == "col" and el.get("width") is None and (el.get("min") or "").isdecimal():
+            first = int(el.get("min") or 0)
+            # openpyxl may split or merge runs; remember every column of it
+            out.update(range(first, int(el.get("max") or first) + 1))
+    return out
+
+
+def _column_points(width: float) -> float:
+    """Column width (characters of the 7-pixel default font) in points."""
+    return math.floor((256 * width + math.floor(128 / 7)) / 256 * 7) * 0.75
 
 
 def _safe_color(rgb: str, tint: float = 0.0) -> Color | None:

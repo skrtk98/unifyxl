@@ -10,12 +10,19 @@ from __future__ import annotations
 import datetime as _dt
 import math
 import os
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from decimal import Decimal
 from typing import IO, Any, overload
 
-from .exceptions import FormatLimitError, MergedCellError
+from ._drawing import Shape
+from .exceptions import (
+    FormatLimitError,
+    MergedCellError,
+    ShapeLossWarning,
+    UnsupportedFeatureError,
+)
 from .styles import (
     DEFAULT_THEME_COLORS,
     Alignment,
@@ -477,6 +484,24 @@ class Worksheet(ABC):
             r, c = parse_coordinate(value)
             value = None if (r, c) == (1, 1) else coordinate(r, c)
         self._set_freeze_panes(value)
+
+    @property
+    def shapes(self) -> tuple[Shape, ...]:
+        """tuple[Shape, ...]: Shapes on the sheet, back to front (xlsx only).
+
+        Includes text boxes, connectors, groups, pictures and charts. Members of
+        a group are available from the group's own ``shapes``. The tuple reflects
+        the loaded file; pictures and charts added through openpyxl appear after
+        saving and loading.
+
+        Raises:
+            UnsupportedFeatureError: The workbook is an xls workbook.
+        """
+        raise UnsupportedFeatureError(f"shapes are not supported in {self._workbook.format} workbooks")
+
+    def _lost_shapes(self, converting: bool) -> int:
+        """Number of shapes that saving (or converting) would drop."""
+        return 0
 
     @abstractmethod
     def _get_freeze_panes(self) -> str | None: ...
@@ -996,9 +1021,11 @@ class Workbook(ABC):
         if fmt not in FORMATS:
             raise ValueError(f"unknown format: {fmt!r}")
         if fmt == self.format:
+            self._warn_lost_shapes(converting=False)
             self._save(target)
         else:
-            self.convert(fmt)._save(target)
+            self._warn_lost_shapes(converting=True)
+            self._convert(fmt)._save(target)
 
     def convert(self, format: str) -> Workbook:
         """Copy the workbook through the common model into a requested format.
@@ -1026,9 +1053,20 @@ class Workbook(ABC):
             FormatLimitError: A copied cell, merge, dimension, or freeze pane
                 exceeds the xls limits of 65,536 rows or 256 columns.
         """
+        if format in FORMATS:
+            self._warn_lost_shapes(converting=True)
+        return self._convert(format)
+
+    def _convert(self, format: str) -> Workbook:
         from ._convert import convert_workbook
 
         return convert_workbook(self, format)
+
+    def _warn_lost_shapes(self, converting: bool) -> None:
+        lost = {ws.title: n for ws in self.worksheets if (n := ws._lost_shapes(converting))}
+        if lost:
+            where = ", ".join(f"{n} on {title!r}" for title, n in lost.items())
+            warnings.warn(f"shapes will not be saved: {where}", ShapeLossWarning, stacklevel=3)
 
 
 def _format_from_path(target: object) -> str | None:

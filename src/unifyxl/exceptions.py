@@ -1,18 +1,25 @@
-"""Define errors for unsupported containers, merged writes, and format limits.
+"""Define errors for unsupported files and features, merged writes, and limits.
 
 ``ValueError``, ``TypeError``, ``KeyError``, and backend-specific errors may
 also propagate from the public API when appropriate. ``FormatLimitError``
 and ``UnsupportedFormatError`` are also subclasses of ``ValueError``.
 """
 
-__all__ = ["FormatLimitError", "MergedCellError", "UnifyXLError", "UnsupportedFormatError"]
+__all__ = [
+    "FormatLimitError",
+    "MergedCellError",
+    "ShapeLossWarning",
+    "UnifyXLError",
+    "UnsupportedFeatureError",
+    "UnsupportedFormatError",
+]
 
 
 class UnifyXLError(Exception):
     """Base exception for errors defined by unifyxl.
 
-    Catch this class to handle ``MergedCellError``, ``FormatLimitError``, and
-    ``UnsupportedFormatError`` together. Ordinary validation and backend errors
+    Catch this class to handle ``MergedCellError``, ``FormatLimitError``,
+    ``UnsupportedFeatureError``, and ``UnsupportedFormatError`` together. Ordinary validation and backend errors
     are not wrapped in this class.
     """
 
@@ -46,4 +53,21 @@ class UnsupportedFormatError(UnifyXLError, ValueError):
     A recognized signature does not guarantee a valid workbook; parsing failures
     are reported by the underlying backend. This exception also inherits from
     ``ValueError``.
+    """
+
+
+class UnsupportedFeatureError(UnifyXLError, NotImplementedError):
+    """The workbook's format does not support the requested feature.
+
+    Raised by ``Worksheet.shapes`` of xls workbooks, whose drawings cannot be
+    read. This exception also inherits from ``NotImplementedError``.
+    """
+
+
+class ShapeLossWarning(UserWarning):
+    """Shapes of the workbook are missing from the file or workbook written.
+
+    Turn it into an error with
+    ``warnings.simplefilter("error", unifyxl.ShapeLossWarning)`` to stop before
+    anything is written.
     """

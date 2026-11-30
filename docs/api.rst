@@ -86,6 +86,54 @@ Colors
 
 .. autofunction:: normalize_color
 
+Shapes
+------
+
+Shapes of xlsx files are available from :attr:`Worksheet.shapes`.
+
+.. autoclass:: Shape
+
+.. autoclass:: TwoCellAnchor
+
+.. autoclass:: OneCellAnchor
+
+.. autoclass:: AbsoluteAnchor
+
+.. autoclass:: AnchorPoint
+
+.. autodata:: ShapeAnchor
+   :no-value:
+
+.. autoclass:: ShapeBounds
+
+.. autoclass:: ShapeFill
+
+.. autoclass:: ShapeLine
+
+.. autoclass:: TextParagraph
+
+.. autoclass:: TextRun
+
+.. autoclass:: ShapeKind
+   :members:
+   :undoc-members:
+
+.. autoclass:: FillKind
+   :members:
+   :undoc-members:
+
+.. autoclass:: LineDash
+   :members:
+   :undoc-members:
+
+.. autoclass:: Placement
+   :members:
+   :undoc-members:
+
+.. autoclass:: TextAlignment
+   :members:
+   :undoc-members:
+
 Ranges and coordinates
 ----------------------
 
@@ -112,6 +160,12 @@ Exceptions
    :show-inheritance:
 
 .. autoexception:: UnsupportedFormatError
+   :show-inheritance:
+
+.. autoexception:: UnsupportedFeatureError
+   :show-inheritance:
+
+.. autoexception:: ShapeLossWarning
    :show-inheritance:
 
 Format-specific classes

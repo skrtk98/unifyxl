@@ -22,6 +22,7 @@ from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH, from_excel, to_exc
 from xlrd.formatting import excel_default_palette_b8
 
 from ._base import ERROR_CODES, CellValue, Workbook, Worksheet
+from ._numfmt import LOCALE_DATE_FORMATS
 from .exceptions import FormatLimitError
 from .styles import (
     DEFAULT_THEME_COLORS,
@@ -126,6 +127,10 @@ _TIME_FORMATS = {
 #: Excel's limit of distinct cell formats in an xls file.
 MAX_CELL_FORMATS = 4000
 _NUMFMT_COLOR_RE = re.compile(r"\[colou?r\s*(\d+)\]", re.IGNORECASE)
+
+
+# xlwt's own table of names is wrong for #VALUE! and #N/A.
+_ERROR_TO_CODE = {text: code for code, text in xlrd.error_text_from_code.items()}
 
 
 class _Formula(str):
@@ -317,8 +322,8 @@ class XlsWorksheet(Worksheet):
             raise FormatLimitError(f"xls has at most {MAX_ROWS} rows")
         if height is None:
             self._row_heights.pop(row, None)
-        elif not 0 < height <= 409:
-            raise ValueError(f"row height must be in (0, 409], not {height!r}")
+        elif not 0 < height <= 409.5:
+            raise ValueError(f"row height must be in (0, 409.5], not {height!r}")
         else:
             self._row_heights[row] = float(height)
 
@@ -497,7 +502,8 @@ class _XlrdReader:
                 indent=al.indent_level,
                 text_rotation=al.rotation if (al.rotation <= 180 or al.rotation == 255) else 0,
             ),
-            number_format=(fmt.format_str if fmt and fmt.format_str else "General"),
+            number_format=((fmt.format_str if fmt else None)
+                           or LOCALE_DATE_FORMATS.get(xf.format_key, "General")),
         )
         self._cache[xf_index] = st
         return st
@@ -606,6 +612,24 @@ def _style_colors(st: CellStyle) -> set[str]:
     return {c.rgb for c in cs if c is not None}
 
 
+def _parse_formula(text: str, positions: dict[str, int]) -> xlwt.Formula:
+    """Parse a formula and resolve its sheet names.
+
+    xlwt would take a name that consists of digits for a sheet position.
+    """
+    formula = xlwt.Formula(text)
+    refs, _ = formula.get_references()
+    for i, (first, last, offset) in enumerate(refs):
+        for name in (first, last):
+            if name.lower() not in positions:
+                raise ValueError(f"unknown sheet {name!r}")
+        a, b = positions[first.lower()], positions[last.lower()]
+        if b < a:
+            raise ValueError(f"sheets {first!r} and {last!r} are out of order")
+        refs[i] = (str(a), str(b), offset)
+    return formula
+
+
 class _XlwtWriter:
     def __init__(self, wb: XlsWorkbook) -> None:
         self.wb = wb
@@ -706,16 +730,20 @@ class _XlwtWriter:
             if rgb != excel_default_palette_b8[i]:
                 book.set_colour_RGB(8 + i, *rgb)
         default_xf = self.xf(self.wb._default_style)
-        for ws in self.wb._sheets:
-            xs = book.add_sheet(ws.title, cell_overwrite_ok=True)
+        # all sheets first: formulas may refer to later ones
+        sheets = [(ws, book.add_sheet(ws.title, cell_overwrite_ok=True)) for ws in self.wb._sheets]
+        positions = {ws.title.lower(): i for i, ws in enumerate(self.wb._sheets)}
+        for ws, xs in sheets:
             for (r, c), (value, st) in sorted(ws._cells.items()):
                 x = default_xf if st is None else self.xf(st)
                 if isinstance(value, _Error):
-                    xs.row(r - 1).set_cell_error(c - 1, str(value), x)
+                    xs.row(r - 1).set_cell_error(c - 1, _ERROR_TO_CODE[str(value)], x)
                     continue
                 if isinstance(value, _Formula):
                     try:
-                        value = xlwt.Formula(value[1:])
+                        value = _parse_formula(value[1:], positions)
+                    except MemoryError:
+                        raise
                     except Exception as e:  # xlwt raises its own parser errors
                         raise ValueError(
                             f"{ws.title}!{coordinate(r, c)}: xlwt cannot parse formula "

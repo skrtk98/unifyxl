@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from ._base import Workbook
+from ._xls import MAX_COLS, MAX_ROWS
+from .utils import MAX_COLUMN, MAX_ROW
 
 
 def convert_workbook(src: Workbook, fmt: str) -> Workbook:
     from . import new_workbook
 
     dst = new_workbook(fmt, _empty=True)
+    max_row, max_col = (MAX_ROWS, MAX_COLS) if fmt == "xls" else (MAX_ROW, MAX_COLUMN)
     # number formats such as "[Color10]0" refer to palette entries
     dst._set_palette(src._get_palette())
     # theme colors (xlsx "theme=" references) must keep pointing at the same colors
@@ -36,10 +39,14 @@ def convert_workbook(src: Workbook, fmt: str) -> Workbook:
             for (r, c), st in styles.items():
                 if dws._get_style(r, c) != st:
                     dws._set_style(r, c, st)
+        # Width definitions often extend to the last column of xlsx; what lies
+        # beyond the limits of the target has no cells (they were stored above).
         for col, w in sws._custom_column_widths().items():
-            dws.set_column_width(col, w)
+            if col <= max_col:
+                dws.set_column_width(col, w)
         for row, h in sws._custom_row_heights().items():
-            dws.set_row_height(row, h)
+            if row <= max_row:
+                dws.set_row_height(row, h)
         if sws.freeze_panes:
             dws.freeze_panes = sws.freeze_panes
     if src.worksheets:

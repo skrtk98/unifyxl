@@ -352,7 +352,8 @@ class XlsxWorksheet(Worksheet):
         c.fill = _fill_to(style.fill)
         c.border = _border_to(style.border)
         c.alignment = _alignment_to(style.alignment)
-        c.number_format = style.number_format
+        if c.number_format != style.number_format:  # keep the id of built-in formats
+            c.number_format = style.number_format
 
     def _set_style_part(self, row: int, col: int, name: str, value: Any) -> None:
         # Touch only the one openpyxl attribute, so that formatting the common
@@ -370,7 +371,8 @@ class XlsxWorksheet(Worksheet):
         elif name == "alignment":
             c.alignment = _alignment_to(value)
         elif name == "number_format":
-            c.number_format = value
+            if c.number_format != value:
+                c.number_format = value
         else:
             raise AssertionError(name)
 
@@ -454,8 +456,8 @@ class XlsxWorksheet(Worksheet):
 
     def set_row_height(self, row: int, height: float | None) -> None:
         check_row(row)
-        if height is not None and not 0 < height <= 409:
-            raise ValueError(f"row height must be in (0, 409], not {height!r}")
+        if height is not None and not 0 < height <= 409.5:
+            raise ValueError(f"row height must be in (0, 409.5], not {height!r}")
         if height is None:
             if row in self._ws.row_dimensions:
                 self._ws.row_dimensions[row].height = None
@@ -672,6 +674,7 @@ class XlsxWorkbook(Workbook):
         self._wb = owb
         self.path = path
         self._sheets: dict[int, XlsxWorksheet] = {}
+        self._builtin_formats: dict[int, int] = {}  # see _xlsxio.name_locale_formats
         self._styles_cache: tuple[Any, ThemeStyles] | None = None
         self._theme = _parse_theme_colors(getattr(owb, "loaded_theme", None))
         self._palette = list(owb._colors) if getattr(owb, "_colors", None) else list(COLOR_INDEX)
@@ -699,10 +702,11 @@ class XlsxWorkbook(Workbook):
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             keep_vba = "xl/vbaProject.bin" in zf.namelist()
         parts = _sheet_parts(data)
-        owb, drawings = _xlsxio.load(data, data_only, keep_vba, parts)
+        owb, drawings, builtin_formats = _xlsxio.load(data, data_only, keep_vba, parts)
         _restore_merged_styles(owb, data, parts)
         path = os.fspath(source) if isinstance(source, (str, os.PathLike)) else None
         wb = cls(owb, path)
+        wb._builtin_formats = builtin_formats
         package = Package(data)
         for ows in owb.worksheets:
             # openpyxl keeps the VML of workbooks with macros

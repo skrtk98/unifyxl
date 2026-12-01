@@ -6,6 +6,7 @@ import openpyxl
 import pytest
 import xlrd
 import xlwt
+from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH
 
 import unifyxl
 from unifyxl import (
@@ -1317,3 +1318,233 @@ def test_xls_style_codes_follow_biff(tmp_path):
         assert c.fill.pattern is patterns[i % len(patterns)]
         assert c.alignment.horizontal is horizontals[i % len(horizontals)]
         assert c.alignment.vertical is verticals[i % len(verticals)]
+
+
+# ------------------------------------------- locale-dependent built-in formats
+def _xlsx_with_format_ids(values, epoch=None):
+    """One cell in column A per (format id, value)."""
+    owb = openpyxl.Workbook()
+    if epoch is not None:
+        owb.epoch = epoch
+    ows = owb.active
+    for r, (fmt_id, value) in enumerate(values, 1):
+        c = ows.cell(r, 1, value)
+        c.number_format = "0.00"
+        c._style.numFmtId = fmt_id
+    b = io.BytesIO()
+    owb.save(b)
+    b.seek(0)
+    return b
+
+
+def _format_ids(wb):
+    b = io.BytesIO()
+    wb.save(b)
+    b.seek(0)
+    return [c._style.numFmtId for (c,) in openpyxl.load_workbook(b).active.iter_rows()]
+
+
+def test_locale_date_formats_xlsx():
+    day = dt.datetime(2006, 8, 23)
+    src = _xlsx_with_format_ids([(57, 38952), (58, 38952.5), (32, 0.5), (31, 60), (31, -1), (31, "x"), (2, 38952)])
+    wb = unifyxl.load_workbook(src)
+    ws = wb.active
+    assert [row[0] for row in ws.values()] == [
+        day, day.replace(hour=12), dt.time(12), 60, dt.datetime(1899, 12, 29), "x", 38952]
+    assert ws["A1"].number_format == "[$-411]ge.m.d"
+    assert ws["A3"].number_format == 'h"時"mm"分"'
+    assert _format_ids(wb) == [57, 58, 32, 31, 31, 31, 2]
+
+    # edits of anything but the format keep the id
+    ws["A1"] = day.replace(day=24)
+    ws["A1"].font = ws["A1"].font.replace(bold=True)
+    ws["A2"].style = ws["A2"].style.replace(number_format="0")
+    ws["A3"].number_format = "General"
+    ws["A4"].style = ws["A4"].style
+    assert _format_ids(wb) == [57, 1, 0, 31, 31, 31, 2]
+    assert ws["A1"].number_format == "[$-411]ge.m.d"
+
+
+@pytest.mark.parametrize("epoch", [WINDOWS_EPOCH, MAC_EPOCH])
+def test_locale_date_formats_edit_through_openpyxl(epoch):
+    wb = unifyxl.load_workbook(_xlsx_with_format_ids([(57, 38952), (57, 200), (57, 38952)], epoch))
+    ws, owb = wb.active, wb.openpyxl_workbook
+    day = ws["A1"].value
+    ows = ws.openpyxl_worksheet
+    owb.copy_worksheet(ows)
+    ows["A1"].value = ows["A1"].value
+    ows["A2"].value = None
+    ows["A2"].number_format = "0"
+    ows["A2"].value = 200
+    ows["A3"].value = day.replace(day=1)
+    assert ws["A2"].value == 200
+    assert _format_ids(wb) == [57, 1, 57]
+    assert _format_ids(wb) == [57, 1, 57]  # saving changes nothing
+    for out in (wb, wb.convert("xls")):
+        b = io.BytesIO()
+        out.save(b)
+        b.seek(0)
+        first, second = unifyxl.load_workbook(b).worksheets
+        assert [r[0] for r in first.values()] == [day, 200, day.replace(day=1)]
+        assert second["A1"].value == day
+
+
+def test_locale_date_formats_epoch_change():
+    wb = unifyxl.load_workbook(_xlsx_with_format_ids([(57, 38952)]))
+    wb.openpyxl_workbook.epoch = MAC_EPOCH
+    b = io.BytesIO()
+    wb.save(b)
+    b.seek(0)
+    assert unifyxl.load_workbook(b).active["A1"].value == dt.datetime(2006, 8, 23)
+
+
+def test_locale_date_formats_and_equal_custom_format():
+    code = 'yyyy"年"m"月"d"日"'
+    owb = openpyxl.load_workbook(_xlsx_with_format_ids([(31, 38952), (0, 1), (31, 38952)]))
+    owb.active["A2"].number_format = code
+    owb.active.column_dimensions["C"].number_format = code
+    owb.active.column_dimensions["D"].number_format = "0.00"
+    owb.active.column_dimensions["D"]._style.numFmtId = 31
+    b = io.BytesIO()
+    owb.save(b)
+    b.seek(0)
+    wb = unifyxl.load_workbook(b)
+    assert [c.number_format for c in (wb.active["A1"], wb.active["A2"])] == [code, code]
+    wb.active["B1"].number_format = code  # assigned codes are custom formats
+    b = io.BytesIO()
+    wb.save(b)
+    b.seek(0)
+    ows = openpyxl.load_workbook(b).active
+    assert [ows.cell(r, 1)._style.numFmtId for r in (1, 3)] == [31, 31]
+    assert [ows[c].number_format for c in ("A2", "B1")] == [code, code]
+    assert ows.column_dimensions["C"].number_format == code
+    assert ows.column_dimensions["D"]._style.numFmtId == 31
+
+
+@pytest.mark.parametrize("epoch", [WINDOWS_EPOCH, MAC_EPOCH])
+def test_locale_date_formats_convert_to_xls(tmp_path, epoch):
+    wb = unifyxl.load_workbook(_xlsx_with_format_ids([(57, 38952), (55, 38952)], epoch))
+    want = wb.active.values()
+    assert isinstance(want[0][0], dt.datetime)
+    for fmt in ("xls", "xlsx"):
+        wb = wb.convert("xls")
+        b = io.BytesIO()
+        wb.save(b)
+        b.seek(0)
+        wb = unifyxl.load_workbook(b).convert(fmt)
+        assert wb.active.values() == want
+        assert wb.active["A1"].number_format == "[$-411]ge.m.d"
+        assert wb.active["A2"].number_format == 'yyyy"年"m"月"'
+
+
+def test_locale_date_formats_xls():
+    book = xlwt.Workbook(style_compression=2)
+    sheet = book.add_sheet("s")
+    style = xlwt.XFStyle()
+    style.num_format_str = "0.00"
+    sheet.write(0, 0, 38952, style)
+    b = io.BytesIO()
+    book.save(b)
+    data = b.getvalue()
+    # point the XF records (id 0x00E0, 20 bytes) with format 2 to 57
+    xf, n = b"\xe0\x00\x14\x00", 0
+    i = data.find(xf)
+    while i >= 0:
+        if data[i + 6:i + 8] == b"\x02\x00":
+            data, n = data[:i + 6] + b"\x39\x00" + data[i + 8:], n + 1
+        i = data.find(xf, i + 24)
+    assert n == 1
+    wb = unifyxl.load_workbook(io.BytesIO(data))
+    for target in (wb, wb.convert("xlsx")):
+        b = io.BytesIO()
+        target.save(b)
+        b.seek(0)
+        ws = unifyxl.load_workbook(b).active
+        assert ws["A1"].value == dt.datetime(2006, 8, 23)
+        assert ws["A1"].number_format == "[$-411]ge.m.d"
+
+
+# ------------------------------------------------ dimensions at the limits
+def test_convert_drops_dimensions_beyond_xls_limits():
+    wb = unifyxl.new_workbook()
+    ws = wb.active
+    ws["A1"] = 1
+    dim = ws.openpyxl_worksheet.column_dimensions["IU"]
+    dim.min, dim.max, dim.width = 255, 16384, 5
+    ws.set_row_height(65536, 30)
+    ws.set_row_height(65537, 30)
+    out = wb.convert("xls").active
+    assert out.get_column_width(256) == 5 and out.get_column_width(257) is None
+    assert out.get_row_height(65536) == 30 and out.get_row_height(65537) is None
+    ws.cell(1, 257).value = 1  # cells are never dropped
+    with pytest.raises(FormatLimitError):
+        wb.convert("xls")
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_largest_row_height(fmt, tmp_path):
+    wb = unifyxl.new_workbook(fmt)
+    wb.active["A1"] = 1
+    wb.active.set_row_height(1, 409.5)
+    assert roundtrip(wb, tmp_path).active.get_row_height(1) == 409.5
+    for other in FORMATS:
+        assert wb.convert(other).active.get_row_height(1) == 409.5
+    with pytest.raises(ValueError):
+        wb.active.set_row_height(1, 409.6)
+
+
+# ------------------------------------------------------------ xlwt work-arounds
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_error_values_in_xls(fmt, tmp_path):
+    errors = ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A"]
+    wb = unifyxl.new_workbook(fmt)
+    for r, e in enumerate(errors, 1):
+        wb.active.cell(r, 1).value = e
+    ws = roundtrip(wb.convert("xls"), tmp_path).active
+    assert [row[0] for row in ws.values()] == errors
+    assert all(ws._is_error(r, 1) for r in range(1, 8))
+
+
+def test_xls_formula_refers_to_later_sheet(tmp_path):
+    wb = unifyxl.new_workbook("xls")
+    wb.active["A1"] = "=data!B2+'other sheet'!A1"
+    wb.create_sheet("data")["B2"] = 1
+    wb.create_sheet("other sheet")["A1"] = 2
+    ws = roundtrip(wb, tmp_path)
+    assert ws.sheetnames == ["Sheet", "data", "other sheet"]
+    with pytest.raises(ValueError):
+        wb.active["A1"] = "=missing!A1"
+        wb.save(io.BytesIO())
+
+
+def _referenced_sheets(wb):
+    """Positions of the (first, last) sheets the formulas of an xls file refer to."""
+    b = io.BytesIO()
+    wb.save(b)
+    book = xlrd.open_workbook(file_contents=b.getvalue())
+    return [tuple(ref[1:]) for ref in book._externsheet_info]
+
+
+@pytest.mark.parametrize("formula, want", [
+    ("='1'!A1", (2, 2)),
+    ("='0'!A1", (3, 3)),
+    ("='１'!A1", (4, 4)),
+    ("=DECOY!A1", (1, 1)),
+    ("=SUM(decoy:'0'!A1)", (1, 3)),
+])
+def test_xls_formula_sheet_names(formula, want):
+    wb = unifyxl.new_workbook("xls")
+    for name in ("decoy", "1", "0", "１"):
+        wb.create_sheet(name)
+    wb.active["A1"] = formula
+    assert want in _referenced_sheets(wb)
+
+
+@pytest.mark.parametrize("formula", ["='2'!A1", "='renamed'!A1", "=SUM('0':decoy!A1)"])
+def test_xls_formula_bad_sheet_names(formula):
+    wb = unifyxl.new_workbook("xls")
+    for name in ("decoy", "0", "x"):
+        wb.create_sheet(name)
+    wb.active["A1"] = formula
+    with pytest.raises(ValueError, match="Sheet!A1"):
+        wb.save(io.BytesIO())

@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from typing import TYPE_CHECKING, Any
 
+from openpyxl.cell.cell import MergedCell
 from openpyxl.chart.chartspace import ChartSpace
 from openpyxl.chart.reader import read_chart
 from openpyxl.drawing.image import Image, PILImage
@@ -26,6 +27,9 @@ from openpyxl.packaging.relationship import (
     get_rels_path,
 )
 from openpyxl.reader.excel import ExcelReader
+from openpyxl.styles.numbers import BUILTIN_FORMATS_MAX_SIZE
+from openpyxl.utils.datetime import from_excel, to_excel
+from openpyxl.utils.indexed_list import IndexedList
 from openpyxl.worksheet._writer import WorksheetWriter
 from openpyxl.worksheet.drawing import Drawing as DrawingRef
 from openpyxl.writer.excel import ExcelWriter
@@ -34,6 +38,7 @@ from openpyxl.xml.functions import fromstring, tostring
 
 from . import _xmlio
 from ._drawing import ANCHOR_TAGS, C_URI, XDR, A, Drawing, Package, R, prune
+from ._numfmt import LOCALE_DATE_FORMATS
 from ._shapexml import free_id
 
 if TYPE_CHECKING:
@@ -71,8 +76,9 @@ def _loadable(archive: zipfile.ZipFile, package: Package, part: str, anchor: ET.
         return False
 
 
-def load(data: bytes, data_only: bool, keep_vba: bool, sheets: dict[str, str]) -> tuple[Any, dict[str, Drawing]]:
-    """The openpyxl workbook, and the drawing of each sheet title."""
+def load(data: bytes, data_only: bool, keep_vba: bool, sheets: dict[str, str]) -> tuple[Any, dict[str, Drawing], dict[int, int]]:
+    """The openpyxl workbook, the drawing of each sheet title, and the result
+    of name_locale_formats."""
     package = Package(data)
     drawings: dict[str, Drawing] = {}
     replaced: dict[str, bytes] = {}
@@ -97,8 +103,18 @@ def load(data: bytes, data_only: bool, keep_vba: bool, sheets: dict[str, str]) -
         return replaced[name] if name in replaced else original_read(name, pwd)
 
     reader.archive.read = read  # type: ignore[method-assign]
+    read_worksheets = reader.read_worksheets
+    builtin_formats: dict[int, int] = {}
+
+    def name_formats_first() -> None:
+        # cells take copies of the styles when they are read
+        builtin_formats.update(name_locale_formats(reader.wb))
+        read_worksheets()
+
+    reader.read_worksheets = name_formats_first  # type: ignore[method-assign]
     reader.read()
     owb = reader.wb
+    _convert_dates(owb, builtin_formats)
     for ows in owb.worksheets:
         found = drawings.get(ows.title)
         if found is None:
@@ -109,7 +125,7 @@ def load(data: bytes, data_only: bool, keep_vba: bool, sheets: dict[str, str]) -
             for anchor, obj in zip(anchors, objects, strict=False):
                 found.objects[id(anchor)] = obj
                 found.snapshots[id(anchor)] = _snapshot(obj)
-    return owb, drawings
+    return owb, drawings, builtin_formats
 
 
 def _snapshot(obj: Any) -> ET.Element | None:
@@ -254,18 +270,77 @@ class _Part:
         self.path, self.mime_type = "/" + path, mime_type
 
 
+def name_locale_formats(owb: Any) -> dict[int, int]:
+    """Give the styles with a locale-dependent built-in format its code.
+
+    openpyxl takes these formats for "General".  Each gets a number of its own,
+    even if the workbook has a custom format with the same code, so that the
+    writer can put the built-in id back.  Returns number -> built-in id.
+    """
+    numbers: dict[int, int] = {}
+    styles = []
+    for style in owb._cell_styles:
+        style = copy.copy(style)
+        fmt = style.numFmtId
+        if fmt in LOCALE_DATE_FORMATS:
+            if fmt not in numbers:
+                numbers[fmt] = BUILTIN_FORMATS_MAX_SIZE + len(owb._number_formats)
+                # unlike IndexedList.append, never shared with another format
+                list.append(owb._number_formats, LOCALE_DATE_FORMATS[fmt])
+            style.numFmtId = numbers[fmt]
+        styles.append(style)
+    if numbers:
+        owb._cell_styles = IndexedList(styles)
+    return {number: fmt for fmt, number in numbers.items()}
+
+
+def _convert_dates(owb: Any, formats: dict[int, int]) -> None:
+    """Turn the numbers with one of the formats into dates.
+
+    Unlike with the date formats openpyxl knows, numbers that are no valid
+    date stay numbers (openpyxl makes them errors).
+    """
+    if not formats:
+        return
+    for ows in owb.worksheets:
+        for c in ows._cells.values():
+            if (isinstance(c, MergedCell) or c.data_type != "n" or c.value is None
+                    or not c.has_style or c._style.numFmtId not in formats):
+                continue
+            try:
+                value = from_excel(c.value, owb.epoch)
+                exact = abs(to_excel(value, owb.epoch) - c.value) < 1e-7
+            except (ValueError, OverflowError):
+                continue
+            if exact:  # not e.g. serial 60, 1900-02-29
+                c._value, c.data_type = value, "d"
+
+
 class Writer(ExcelWriter):
     """An openpyxl writer that puts back the shapes openpyxl did not load."""
 
     def __init__(self, wb: XlsxWorkbook, archive: zipfile.ZipFile) -> None:
         super().__init__(wb._wb, archive)
         self._sources = {id(ws._ws): ws._drawing for ws in wb._sheets.values() if ws._drawing is not None}
+        self._builtin_formats = wb._builtin_formats
         self._copied: dict[tuple[int, str], str] = {}
         self._taken_over: list[tuple[Drawing, ET.Element, ET.Element, ET.Element]] = []
         self.manifest._write = self._write_manifest
 
+    def _write_external_links(self) -> None:
+        super()._write_external_links()
+        # The styles are written next, and all sheets have been.
+        styles = [copy.copy(style) for style in self.workbook._cell_styles]
+        for style in styles:
+            style.numFmtId = self._builtin_formats.get(style.numFmtId, style.numFmtId)
+        self.workbook._cell_styles = IndexedList(styles)
+
     def save(self) -> None:
-        super().save()
+        styles = self.workbook._cell_styles
+        try:
+            super().save()
+        finally:
+            self.workbook._cell_styles = styles
         # Take over what was changed through openpyxl, so that only later
         # changes count at the next save.  Not before this one has succeeded.
         for source, anchor, base, now in self._taken_over:

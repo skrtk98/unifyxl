@@ -447,12 +447,12 @@ class Worksheet(ABC):
 
         Args:
             row: 1-based integer row index.
-            height: Height in points, greater than 0 and at most 409. ``None``
+            height: Height in points, greater than 0 and at most 409.5. ``None``
                 removes the explicit height. Xls stores heights rounded to
                 1/20 point when saved.
 
         Raises:
-            ValueError: The row is invalid or the height is outside ``(0, 409]``.
+            ValueError: The row is invalid or the height is outside ``(0, 409.5]``.
             FormatLimitError: The row exceeds the xls limit of 65,536.
         """
         ...

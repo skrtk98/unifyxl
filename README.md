@@ -127,7 +127,7 @@ Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbo
 - Rows range from 1 to 1048576 and columns from 1 to 16384 (A to XFD). Out-of-range values raise `ValueError`.
 - Writing a value to a merged cell other than the top-left one raises `MergedCellError`.
 - Merging clears the values and styles of all cells except the top-left one, and the top-left cell's borders are carried over to the cells on the edge of the range. If the top-left cell has no right or bottom border, it takes the bottom-right cell's (both formats follow openpyxl's behavior).
-- Units: column width is in Excel character units, row height in points. Row heights must be greater than 0 and at most 409 (0 is not allowed because openpyxl does not save it; hiding rows is not supported yet).
+- Units: column width is in Excel character units, row height in points. Row heights must be greater than 0 and at most 409.5 (0 is not allowed because openpyxl does not save it; hiding rows is not supported yet).
 - If you need the underlying objects, use `wb.openpyxl_workbook` and `ws.openpyxl_worksheet` (xlsx only).
 
 ## Format differences and limitations
@@ -153,7 +153,7 @@ Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbo
 - xlrd only reads and xlwt only writes. So xls files are converted into an in-memory model on load and rebuilt with xlwt on save. **Charts, images, comments, data validation, conditional formatting and the like are not saved.**
 - xlrd cannot read formulas. When you read an xls file, formula cells contain their last calculated value. Writing a string such as `"=A1*2"` saves it as an xlwt formula (formulas xlwt cannot parse raise `ValueError` on save). xlwt does not write calculated results, so reading the file back with unifyxl gives an empty string.
 - Colors are assigned to the palette (56 colors). The palette of a loaded file is kept, as are colors referenced by number formats such as `[Color10]`. If there are not enough free slots, the colors used by the fewest cells are replaced by the nearest color, with a warning.
-- The limits are 65536 rows × 256 columns and 4000 distinct cell formats. Exceeding them raises `FormatLimitError`, also when converting from xlsx to xls.
+- The limits are 65536 rows × 256 columns and 4000 distinct cell formats. Exceeding them raises `FormatLimitError`, also when converting from xlsx to xls. Column widths and row heights beyond the limits are dropped in that conversion.
 - Indentation is limited to 15 (larger values are clipped to 15).
 - Integral numbers are returned as `int` (to match xlsx results).
 - xls has no themes, so only the RGB value of a theme color is saved. For a workbook loaded from an xls file, `theme_colors` returns the Office 2007-2010 default theme. The in-memory model keeps theme references, so theme colors set in an xls workbook are written as theme references when it is saved as xlsx.
@@ -162,6 +162,7 @@ Create a new workbook with `unifyxl.new_workbook("xlsx")` or `unifyxl.new_workbo
 ### Both formats
 - Values can be `str`, `int`, `float`, `bool`, `datetime`, `date`, `time`, `timedelta`, `Decimal` (converted to `float`) or `None`. NaN and infinity raise `ValueError`; strings longer than 32767 characters raise `FormatLimitError`.
 - Assigning a date or time sets a number format such as `yyyy-mm-dd h:mm:ss` automatically if the current number format is not a date format (same as openpyxl). On load, dates are returned as `datetime`, values below 1 as `time`, and elapsed-time formats such as `[h]:mm:ss` as `timedelta`. Time precision is milliseconds in both formats (like openpyxl, microseconds are rounded to milliseconds when the file is saved and read back).
+- Built-in number formats 27–36 and 50–58 have no code in the file, and Excel displays them according to its language. unifyxl reads them as dates with the Japanese codes (e.g. 57 is `[$-411]ge.m.d`). Saving xlsx keeps the number of unchanged formats (except through `wb.openpyxl_workbook.save()`, which writes the Japanese code); saving xls and converting write the Japanese code.
 - Assigning a string starting with `"="` creates a formula, and assigning an error value string such as `"#DIV/0!"` creates an error value (same as openpyxl). A plain string starting with "=" read from a file stays a string when saved or converted.
 - Inserting or deleting rows and columns, diagonal borders, cell protection and hyperlinks are not supported.
 
